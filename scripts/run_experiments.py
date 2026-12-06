@@ -88,8 +88,11 @@ def stage_search(args) -> dict:
     df = pd.DataFrame(rows).sort_values("score", ascending=False)
     write(df, "search.csv")
     best = configs[int(df.iloc[0]["config_id"])]
+    # best free-form policy (no prior): used to study what the network itself learns
+    free = configs[int(df[df.prior == "none"].iloc[0]["config_id"])]
     (RES / "best_config.json").write_text(json.dumps(best, indent=2))
-    print("best config:", best)
+    (RES / "best_free_config.json").write_text(json.dumps(free, indent=2))
+    print("best config:", best, "\nbest free-form config:", free)
     return best
 
 
@@ -103,7 +106,17 @@ def base_from_best(best: dict, args) -> tuple[dict, dict]:
 # ------------------------------------------------------------------ variations
 def stage_variations(args, best: dict) -> None:
     """The proposal's Variations: cost, lookback, risk penalty, architecture,
-    plus a cost x risk-penalty grid. Each setting is run with several seeds."""
+    plus a cost x risk-penalty grid. Each setting is run with several seeds,
+    around two base models: the best free-form policy ("free") and the best
+    overall policy, which tilts around a prior ("tilt")."""
+    free = json.loads((RES / "best_free_config.json").read_text())
+    rows = []
+    for base_name, cfg in (("free", free), ("tilt", best)):
+        rows += _variations_for(args, cfg, base_name)
+    write(pd.DataFrame(rows), "variations.csv")
+
+
+def _variations_for(args, best: dict, base_name: str) -> list:
     feats, pol = base_from_best(best, args)
     seeds = list(range(args.seeds))
     groups: dict[str, list] = {"cost": [], "lookback": [], "risk": [], "arch": [], "grid": []}
@@ -134,8 +147,9 @@ def stage_variations(args, best: dict) -> None:
                     for rule in ("daily", "monthly"):
                         row = flatten(r, c, split, rule)
                         row["group"] = name
+                        row["base"] = base_name
                         rows.append(row)
-    write(pd.DataFrame(rows), "variations.csv")
+    return rows
 
 
 # ------------------------------------------------------------------ final grid

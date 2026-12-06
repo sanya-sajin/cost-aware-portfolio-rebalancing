@@ -1,0 +1,11 @@
+{
+  "hidden": [
+    32
+  ],
+  "lr": 0.001,
+  "weight_decay": 0.1,
+  "dropout": 0.1,
+  "chunk_len": 252,
+  "features": "multi",
+  "prior": "minvar"
+}

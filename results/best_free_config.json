@@ -1,0 +1,12 @@
+{
+  "hidden": [
+    64,
+    32
+  ],
+  "lr": 0.003,
+  "weight_decay": 0.1,
+  "dropout": 0.3,
+  "chunk_len": 252,
+  "features": "notebook",
+  "prior": "none"
+}

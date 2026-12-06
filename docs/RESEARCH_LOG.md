@@ -68,3 +68,36 @@ part of the fit is smaller than the noise it picks up.
    Ledoit-Wolf, but applied to the decision.
 2. **Search much stronger regularisation:** weight decay up to 0.1, learning
    rates down to 1e-4, smaller networks.
+
+## 2026-12-05 - Random search: the prior matters, the network barely does
+
+60 random configurations (prior, feature set, width/depth, learning rate,
+weight decay, dropout, chunk length), one seed each, scored on validation
+(`results/search.csv`).
+
+| Prior the policy tilts around | Mean score | Best score | Best score if traded monthly |
+| --- | --- | --- | --- |
+| none (free-form softmax) | 0.0104 | 0.0144 | 0.0157 |
+| 1/N | 0.0143 | 0.0146 | 0.0167 |
+| minimum variance | 0.0330 | **0.0331** | 0.0366 |
+
+Within each prior, all 17-25 configurations land within about 0.0003 of
+each other. Architecture, learning rate and regularisation hardly matter;
+the starting portfolio decides almost everything. The best free-form model
+only matches 1/N, and the notebook's own configuration (config 0) scores
+0.0076 with turnover of 10x per year, half of 1/N's score.
+
+The best overall policy (32 hidden units, weight decay 0.1, multi-horizon
+features, minimum-variance prior) moves on average only 0.015 of the
+portfolio away from minimum variance. It has learned that the best tilt is
+almost no tilt.
+
+**Decisions:**
+
+1. Run the proposal's variations around **two** base models. The tilt model
+   decides the final comparison, but it barely moves, so it cannot show how
+   cost, lookback or risk penalty change what a network learns. The best
+   free-form model (config 41: 64-32, weight decay 0.1, dropout 0.3,
+   notebook features) can show that.
+2. Keep the minimum-variance tilt model as the "MLP" target in the final
+   grid. If it ties minimum variance on test, that answers H1 and H4.
