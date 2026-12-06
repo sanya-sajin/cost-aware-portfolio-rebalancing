@@ -101,3 +101,75 @@ almost no tilt.
    notebook features) can show that.
 2. Keep the minimum-variance tilt model as the "MLP" target in the final
    grid. If it ties minimum variance on test, that answers H1 and H4.
+
+## 2026-12-05 - Variations study (the proposal's "Variations" section)
+
+185 runs per base model, 5 seeds per setting (`results/variations.csv`).
+Means over seeds, validation, the policy traded daily as it was trained.
+
+### Trading cost: costs act as a regulariser
+
+Free-form MLP, trained and evaluated at the same cost:
+
+| Cost (bps) | Score | Sharpe | Turnover / yr | Effective holdings | Best epoch |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 0.0240 | 0.72 | 18.8 | 6.3 | 10 |
+| 5 | 0.0146 | 0.67 | 3.7 | 9.7 | 3 |
+| 10 | 0.0145 | 0.67 | 2.1 | 9.8 | 6 |
+| 25 | 0.0182 | 0.67 | 1.4 | 8.3 | 99 |
+| 50 | 0.0205 | 0.67 | 1.1 | 6.6 | 150 |
+
+The train-cost x evaluation-cost grid gives the surprising part. **The model
+trained at 50 bps is the best free-form model at every evaluation cost,
+including zero** (score 0.0259 at 0 bps, vs 0.0240 for the model trained at
+0 bps). At 5-10 bps, the network's cheapest escape from the noise is to stay
+near 1/N and stop early (best epoch 3-6). At 25-50 bps, the cost term
+penalises day-to-day changes so heavily that the only profitable thing left
+is a persistent, lower-volatility allocation, and the network keeps
+improving for 100+ epochs without overfitting. Charging for turnover during
+training works like a strong smoothness prior.
+
+For the tilt model, training at 0 bps produces a near-degenerate policy:
+validation Sharpe 1.03 with **85x annual turnover** and about 2.4 effective
+holdings. It is exploiting short-horizon predictability in daily industry
+returns (consistent with the lead-lag effects documented for portfolio
+returns), and the edge disappears at 5 bps (score 0.0196) and turns into
+heavy losses at 25 bps (-0.15). Short-horizon signal exists, but it cannot be
+traded.
+
+### Lookback: longer windows are slightly better and calmer
+
+Free-form model at 10 bps: score 0.0125 (5 days), 0.0128 (20), 0.0130 (60),
+0.0144 (126), 0.0141 (252); seed standard deviation about 0.002, so only
+the short-vs-long difference is meaningful. Turnover falls from 2.6 to 1.4
+per year as the window grows. The tilt model is flat (0.0330-0.0331) at
+every lookback because it stays close to minimum variance.
+
+### Risk penalty: a clean frontier, until the network chases variance
+
+Free-form: raising the penalty from 0 to 10 lowers volatility from 13.1% to
+12.3% at a small cost in return. At 20, the network tries to imitate a
+minimum-variance portfolio from scratch: turnover jumps to 20.6 per year,
+effective holdings drop to 5, and the Sharpe ratio falls to 0.50. Hand it
+the minimum-variance portfolio as a prior, and the tilt model's volatility
+stays at 10.8% for every penalty. This is the strongest evidence that
+*structure* (the prior), not *learning*, delivers the risk reduction.
+
+### Architecture
+
+| Base | Linear | MLP | LSTM |
+| --- | --- | --- | --- |
+| Free-form | -0.0144 (turnover 27/yr) | **0.0145** (2.1/yr) | 0.0049 (9.0/yr) |
+| Tilt around MinVar | 0.0322 | **0.0331** | 0.0331 |
+
+Without a prior, the linear policy maps feature noise straight into weights
+and trades 27x a year. The MLP with heavy weight decay and dropout is the
+calmest. With a prior, all three are within 0.001.
+
+**Decisions for the final grid:**
+
+1. Add a second learned target, **MLP-free**: the free-form MLP with its
+   training cost chosen on validation. At a 10 bps evaluation cost the best
+   training cost is 50 bps (validation score 0.0248 vs 0.0145).
+2. Keep **MLP-tilt** (the minimum-variance tilt model) as the main learned
+   target.

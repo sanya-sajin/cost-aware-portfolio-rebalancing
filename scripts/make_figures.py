@@ -87,7 +87,7 @@ def table_final(res, out):
     t["Sharpe (95% CI of diff vs 1/N monthly)"] = t.apply(
         lambda r: f"{r.sharpe:.2f} ({r.dsharpe_lo:+.2f}, {r.dsharpe_hi:+.2f})", axis=1)
     piv = t.pivot(index="target", columns="rule", values="Sharpe (95% CI of diff vs 1/N monthly)")
-    piv = piv.reindex(index=["1/N", "MinVar", "TwoStage", "MLP"],
+    piv = piv.reindex(index=list(TARGET_COLORS),
                       columns=[c for c in RULE_LABEL if c in piv.columns])
     piv.columns = [RULE_LABEL[c] for c in piv.columns]
     piv.to_csv(out / "table1_test_sharpe_10bps.csv")
@@ -134,7 +134,7 @@ def fig_wealth(res, out, periods_test):
 
 
 def fig_gate(res, data, out):
-    p = res / "gate_fractions_MLP.csv"
+    p = res / "gate_fractions_MLP-tilt.csv"
     if not p.exists():
         return
     f = pd.read_csv(p, index_col=0, parse_dates=True).iloc[:, 0]
@@ -235,7 +235,7 @@ def fig_heatmaps(res, out):
 
 
 def fig_weights(res, out, periods_test):
-    p = res / "targets_test_MLP.csv"
+    p = res / "targets_test_MLP-free.csv"
     if not p.exists():
         return
     w = pd.read_csv(p, index_col=0, parse_dates=True)
@@ -248,14 +248,14 @@ def fig_weights(res, out, periods_test):
         ax.set_title(c, loc="left", fontsize=8)
         ax.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
         ax.tick_params(axis="x", labelrotation=45, labelsize=6)
-    fig.suptitle("MLP target weight by industry, test period (dashed: 1/N)", x=0.01, ha="left", fontsize=10)
+    fig.suptitle("MLP-free target weight by industry, test period (dashed: 1/N)", x=0.01, ha="left", fontsize=10)
     fig.tight_layout(); save(fig, out, "fig9_mlp_weights")
 
 
 def fig_method(out):
     fig, ax = plt.subplots(figsize=(7.5, 1.9)); ax.axis("off")
     boxes = [("Past returns\n(through day t-1)", 0.02), ("Features\n(momentum, volatility,\ncorrelation, market)", 0.21),
-             ("Allocation target\n1/N, MinVar, TwoStage,\nor MLP (softmax)", 0.43),
+             ("Allocation target\n1/N, MinVar, TwoStage,\nMLP-free or MLP-tilt", 0.43),
              ("Trading rule\ncalendar, band, constant,\nor learned gate", 0.65),
              ("Backtester\ncosts, drift, turnover\n-> net return day t", 0.85)]
     for text, x in boxes:

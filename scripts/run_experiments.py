@@ -153,10 +153,6 @@ def _variations_for(args, best: dict, base_name: str) -> list:
 
 
 # ------------------------------------------------------------------ final grid
-def ensemble_targets(models, data, prep, split):
-    return sum(policy_targets(m, data, prep, split) for m in models) / len(models)
-
-
 def stage_final(args, best: dict) -> None:
     """4 targets x trading rules on the test set, at several cost levels,
     with bootstrap CIs against the 1/N monthly benchmark."""
@@ -166,24 +162,46 @@ def stage_final(args, best: dict) -> None:
     prep = prepare(data, fcfg)
     torch.set_num_threads(4)
 
-    # 1. Ensemble of seeds for the end-to-end MLP (saved for the CLI)
-    models = []
-    for s in range(args.final_seeds):
-        spec = make_spec(feats, {**pol, "seed": s}, eval_costs=[10], source=args.source)
-        path = MODELS / f"mlp_seed{s}.pt"
-        run_spec(spec, save_model=path)  # retrain deterministically and save
-        ck = torch.load(path, weights_only=False)
-        from rebalance.models import POLICIES
-        m = POLICIES["mlp"](len(ck["feature_names"]), data.returns.shape[1],
-                            hidden=tuple(pol["hidden"]), dropout=pol["dropout"])
-        m.load_state_dict(ck["state_dict"]); m.eval(); models.append(m)
+    from rebalance.train import build_policy
+
+    def ensemble(tag, feats_, pol_):
+        """Train (deterministically) and save a seed ensemble; return the models."""
+        fc = FeatureConfig(**{**FeatureConfig().__dict__, **feats_})
+        pr = prepare(data, fc)
+        models = []
+        for s in range(args.final_seeds):
+            spec = make_spec(feats_, {**pol_, "seed": s}, eval_costs=[10], source=args.source)
+            path = MODELS / f"{tag}_seed{s}.pt"
+            run_spec(spec, save_model=path)
+            ck = torch.load(path, weights_only=False)
+            m = build_policy(PolicyConfig(**{**spec["policy"], "hidden": tuple(spec["policy"]["hidden"])}),
+                             len(ck["feature_names"]), data.returns.shape[1])
+            m.load_state_dict(ck["state_dict"]); m.eval(); models.append(m)
+        return models, pr
+
+    # 1. Learned targets. MLP-tilt: best search config (tilts around a prior).
+    #    MLP-free: best free-form config, training cost chosen on validation.
+    tilt_models, tilt_prep = ensemble("mlp", feats, pol)
+    free_cfg = json.loads((RES / "best_free_config.json").read_text())
+    ffeats, fpol = base_from_best(free_cfg, args)
+    var = pd.read_csv(RES / "variations.csv")
+    v = var[(var.base == "free") & (var.group == "cost") & (var.split == "val")
+            & (var.rule == "daily") & (var.eval_cost == 10)]
+    fpol["train_cost_bps"] = float(v.groupby("train_cost").score.mean().idxmax())
+    (RES / "free_train_cost.json").write_text(json.dumps({"train_cost_bps": fpol["train_cost_bps"]}))
+    print("MLP-free training cost chosen on validation:", fpol["train_cost_bps"])
+    free_models, free_prep = ensemble("mlpfree", ffeats, fpol)
+
+    def ens(models, pr, split, prior):
+        return sum(policy_targets(m, data, pr, split, prior) for m in models) / len(models)
 
     splits = ("train", "val", "test")
     targets = {
         "1/N": {s: baseline_targets("ew", data, s) for s in splits},
         "MinVar": {s: baseline_targets("minvar", data, s) for s in splits},
         "TwoStage": {s: baseline_targets("twostage", data, s, prep) for s in splits},
-        "MLP": {s: ensemble_targets(models, data, prep, s) for s in splits},
+        "MLP-free": {s: ens(free_models, free_prep, s, "none") for s in splits},
+        "MLP-tilt": {s: ens(tilt_models, tilt_prep, s, pol["prior"]) for s in splits},
     }
     rows, curves, gates = [], {}, {}
     rf = data.rf

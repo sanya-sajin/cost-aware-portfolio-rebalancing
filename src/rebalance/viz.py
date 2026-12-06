@@ -18,7 +18,8 @@ import pandas as pd  # noqa: E402
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 TEXT, TEXT2, GRID, SHADE = "#191919", "#666666", "#e6e6e6", "#efefef"
 SEQ = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
-TARGET_COLORS = {"1/N": SERIES[0], "MinVar": SERIES[1], "TwoStage": SERIES[2], "MLP": SERIES[3]}
+TARGET_COLORS = {"1/N": SERIES[0], "MinVar": SERIES[1], "TwoStage": SERIES[2],
+                 "MLP-free": SERIES[3], "MLP-tilt": SERIES[4]}
 RULE_COLORS = {"daily": SERIES[0], "monthly": SERIES[1], "band": SERIES[2],
                "fraction": SERIES[3], "gate": SERIES[4], "hold": SERIES[5]}
 

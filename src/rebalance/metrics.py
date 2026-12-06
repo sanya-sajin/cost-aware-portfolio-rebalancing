@@ -51,6 +51,24 @@ def stationary_bootstrap_indices(n: int, mean_block: float, rng: np.random.Gener
     return idx
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=8)
+def bootstrap_index_matrix(n: int, mean_block: float, n_boot: int, seed: int) -> np.ndarray:
+    """(n_boot, n) stationary-bootstrap resamples, generated vectorised over
+    resamples and cached so every strategy is compared on the same draws."""
+    rng = np.random.default_rng(seed)
+    p = 1.0 / mean_block
+    idx = np.empty((n_boot, n), dtype=np.int32)
+    idx[:, 0] = rng.integers(n, size=n_boot)
+    starts = rng.random((n_boot, n)) < p
+    jumps = rng.integers(n, size=(n_boot, n))
+    for t in range(1, n):
+        idx[:, t] = np.where(starts[:, t], jumps[:, t], (idx[:, t - 1] + 1) % n)
+    return idx
+
+
 def sharpe_diff_ci(a: pd.Series, b: pd.Series, rf: pd.Series | None = None,
                    n_boot: int = 2000, mean_block: float = 21.0, seed: int = 0,
                    alpha: float = 0.05) -> dict:
@@ -65,11 +83,11 @@ def sharpe_diff_ci(a: pd.Series, b: pd.Series, rf: pd.Series | None = None,
         return np.sqrt(TRADING_DAYS) * m.mean(axis=0) / s
 
     point = sh(X)
-    rng = np.random.default_rng(seed)
-    diffs = np.empty(n_boot)
-    for i in range(n_boot):
-        s = sh(X[stationary_bootstrap_indices(len(X), mean_block, rng)])
-        diffs[i] = s[0] - s[1]
+    I = bootstrap_index_matrix(len(X), mean_block, n_boot, seed)
+    B = X[I]                                   # (n_boot, n, 2)
+    sd = B.std(axis=1, ddof=1)
+    S = np.sqrt(TRADING_DAYS) * B.mean(axis=1) / sd
+    diffs = S[:, 0] - S[:, 1]
     lo, hi = np.quantile(diffs, [alpha / 2, 1 - alpha / 2])
     return {"diff": float(point[0] - point[1]), "lo": float(lo), "hi": float(hi),
             "p_le_0": float((diffs <= 0).mean())}
