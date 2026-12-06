@@ -266,3 +266,34 @@ What this changes:
   than training at the true 10 bps (0.514 vs 0.548). The regularising
   effect is real (smoother, lower-turnover targets), but whether it pays off
   depends on the period. We report the earlier result as period-specific.
+
+## 2026-12-06 - Why training at a high cost changed the policy
+
+Hypothesis: the 50 bps training cost acts as a smoothness regulariser. Test:
+train the free-form MLP at the true 10 bps and either (a) add a penalty on
+squared day-to-day target changes, or (b) smooth its trained targets with an
+exponential moving average. 5 seeds, 10 bps evaluation
+(`scripts/run_mechanism.py`, `results/mechanism.csv`).
+
+| Variant | Val score | Val Sharpe | Daily target change | Effective holdings | Best epoch |
+| --- | --- | --- | --- | --- | --- |
+| Trained at 10 bps | 0.0145 | 0.668 | 0.0062 | 9.8 | 6 |
+| Trained at 50 bps | 0.0248 | 0.707 | 0.0000 | 6.6 | 150 |
+| 10 bps + smoothness penalty (any weight 1-30) | 0.0245 | 0.704 | 0.0000 | 6.7-6.8 | 150 |
+| 10 bps + EMA smoothing, 60-day half-life | 0.0157 | 0.679 | 0.0004 | 9.9 | 6 |
+
+- **Confirmed: it is smoothness, not cost.** A smoothness penalty at the
+  true cost reproduces the 50 bps model almost exactly, for every penalty
+  weight from 1 to 30.
+- **But smoothing is not something you can add afterwards.** Smoothing the
+  10 bps model's targets after training barely helps. The penalty changes
+  *what the network learns*.
+- **What it learns is a static portfolio.** With the penalty, the daily
+  target change drops to zero: the network ignores its features and
+  outputs one fixed, less diversified allocation (6.7 effective holdings).
+  It keeps training for all 150 epochs because a constant cannot overfit
+  daily noise. So the "regularised" network is really *learning a static
+  portfolio by gradient descent*, and that portfolio leaned defensive.
+- This explains both the validation gain (a good static defensive mix for
+  2015-2019) and its disappearance on test and in the walk-forward. On test
+  the 10 bps model, which stays near 1/N, has Sharpe 0.61 vs 0.51.
