@@ -92,15 +92,35 @@ def t(df) -> torch.Tensor:
     return torch.tensor(np.asarray(df), dtype=torch.float32)
 
 
+_PRIOR_CACHE: dict = {}
+
+
+def prior_weights(data: Data, prior: str, split: str) -> pd.DataFrame | None:
+    """Baseline portfolio that a 'tilt' policy starts from (cached per process)."""
+    if prior == "none":
+        return None
+    key = (prior, split, data.returns.shape[1], data.splits[split][0])
+    if key not in _PRIOR_CACHE:
+        _PRIOR_CACHE[key] = baseline_targets(prior, data, split)
+    return _PRIOR_CACHE[key]
+
+
+def log_prior(data: Data, prior: str, split: str) -> torch.Tensor | None:
+    w = prior_weights(data, prior, split)
+    return None if w is None else torch.log(t(w).clamp_min(1e-4))
+
+
 def fit_policy(data: Data, prep: Prepared, pcfg: PolicyConfig, verbose=False):
     return train_policy(pcfg, t(prep.X["train"]), t(data.returns.loc[data.splits["train"]]),
                         t(prep.X["val"]), t(data.returns.loc[data.splits["val"]]),
-                        prep.seq["train"], prep.seq["val"], verbose=verbose)
+                        prep.seq["train"], prep.seq["val"],
+                        log_prior(data, pcfg.prior, "train"), log_prior(data, pcfg.prior, "val"),
+                        verbose=verbose)
 
 
-def policy_targets(model, data: Data, prep: Prepared, split: str) -> pd.DataFrame:
+def policy_targets(model, data: Data, prep: Prepared, split: str, prior: str = "none") -> pd.DataFrame:
     with torch.no_grad():
-        w = model(t(prep.X[split]), prep.seq[split]).numpy()
+        w = model(t(prep.X[split]), prep.seq[split], log_prior(data, prior, split)).numpy()
     return pd.DataFrame(w, index=data.splits[split], columns=data.returns.columns)
 
 

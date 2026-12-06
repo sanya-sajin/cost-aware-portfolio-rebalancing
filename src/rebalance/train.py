@@ -61,6 +61,7 @@ class PolicyConfig:
     risk_penalty: float = 5.0
     train_cost_bps: float = 10.0
     eval_cost_bps: float | None = None   # defaults to train cost
+    prior: str = "none"                  # "none", "ew" or "minvar": learn tilts around it
     seed: int = 0
 
 
@@ -77,13 +78,20 @@ def _chunks(T: int, L: int) -> list[slice]:
     return [slice(s, s + L) for s in starts] or [slice(0, T)]
 
 
+def build_policy(cfg: PolicyConfig, n_feat: int, n_assets: int):
+    return POLICIES[cfg.arch](n_feat, n_assets, hidden=tuple(cfg.hidden),
+                              lstm_hidden=cfg.lstm_hidden, dropout=cfg.dropout,
+                              zero_init=cfg.prior != "none")
+
+
 def train_policy(cfg: PolicyConfig, x_tr, r_tr, x_va, r_va, seq_tr=None, seq_va=None,
-                 verbose: bool = False) -> TrainResult:
-    """Train one allocation policy; keep the epoch with the best validation score."""
+                 lp_tr=None, lp_va=None, verbose: bool = False) -> TrainResult:
+    """Train one allocation policy; keep the epoch with the best validation score.
+
+    ``lp_tr``/``lp_va`` are optional log-prior weights (T, N) to tilt around."""
     set_seed(cfg.seed)
     n_feat, n_assets = x_tr.shape[1], r_tr.shape[1]
-    model = POLICIES[cfg.arch](n_feat, n_assets, hidden=tuple(cfg.hidden),
-                               lstm_hidden=cfg.lstm_hidden, dropout=cfg.dropout)
+    model = build_policy(cfg, n_feat, n_assets)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     c_tr = cfg.train_cost_bps / 1e4
     c_va = (cfg.eval_cost_bps if cfg.eval_cost_bps is not None else cfg.train_cost_bps) / 1e4
@@ -101,14 +109,20 @@ def train_policy(cfg: PolicyConfig, x_tr, r_tr, x_va, r_va, seq_tr=None, seq_va=
             xb = torch.stack([x_tr[s][:L] for s in idx])
             rb = torch.stack([r_tr[s][:L] for s in idx])
             sb = torch.stack([seq_tr[s][:L] for s in idx]) if seq_tr is not None else None
-            w = model(xb, sb) if sb is None else model(xb.flatten(0, 1), sb.flatten(0, 1)).view(*xb.shape[:2], -1)
+            pb = torch.stack([lp_tr[s][:L] for s in idx]) if lp_tr is not None else None
+            if sb is None:
+                w = model(xb, None, pb)
+            else:
+                w = model(xb.flatten(0, 1), sb.flatten(0, 1),
+                          None if pb is None else pb.flatten(0, 1)).view(*xb.shape[:2], -1)
             sc = score(net_returns_full_trade(w, rb, c_tr), cfg.risk_penalty)
             opt.zero_grad(); (-sc).backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step(); tr_scores.append(sc.item())
         model.eval()
         with torch.no_grad():
-            val = score(net_returns_full_trade(model(x_va, seq_va), r_va, c_va), cfg.risk_penalty).item()
+            val = score(net_returns_full_trade(model(x_va, seq_va, lp_va), r_va, c_va),
+                        cfg.risk_penalty).item()
         res.history.append((epoch, float(np.mean(tr_scores)), val))
         if val > res.best_val:
             res.best_val, res.best_epoch, since_best = val, epoch, 0

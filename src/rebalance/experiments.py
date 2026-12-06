@@ -21,7 +21,7 @@ import torch
 from . import backtest as bt
 from .features import FeatureConfig
 from .pipeline import (Data, evaluate, fit_policy, load_data, policy_targets, prepare,
-                       tune_on_val)
+                       prior_weights, tune_on_val)
 from .train import PolicyConfig
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -67,7 +67,7 @@ def run_spec(spec: dict, save_model: Path | None = None) -> dict:
     res = fit_policy(data, prep, pcfg)
     out = {"spec": spec, "best_epoch": res.best_epoch, "best_val_score": res.best_val,
            "history": res.history, "n_features": len(prep.feature_names), "eval": {}}
-    tg = {s: policy_targets(res.model, data, prep, s) for s in ("val", "test")}
+    tg = {s: policy_targets(res.model, data, prep, s, pcfg.prior) for s in ("val", "test")}
     for s in ("val", "test"):
         out[f"mech_{s}"] = _mechanics(tg[s])
     for c in spec["eval_costs"]:
@@ -102,7 +102,10 @@ def run_many(specs: list[dict], workers: int | None = None) -> list[dict]:
     """Run specs in parallel (fork start method shares the loaded data)."""
     todo = [s for s in specs if not (RUNS / f"{spec_hash(s)}.json").exists()]
     if todo:
-        get_data(todo[0]["source"], todo[0]["n_assets"])
+        data = get_data(todo[0]["source"], todo[0]["n_assets"])
+        for prior in {s["policy"].get("prior", "none") for s in todo}:
+            for split in ("train", "val", "test"):   # warm the cache before forking
+                prior_weights(data, prior, split)
         workers = workers or max(1, (os.cpu_count() or 2))
         print(f"running {len(todo)} new runs on {workers} workers "
               f"({len(specs) - len(todo)} cached)", flush=True)
@@ -126,6 +129,7 @@ def flatten(run: dict, cost: int | str, split: str = "val", rule: str = "daily")
            "corr_mode": sp["features"]["corr_mode"], "market": sp["features"]["market"],
            "hidden": "-".join(map(str, sp["policy"]["hidden"])), "lr": sp["policy"]["lr"],
            "weight_decay": sp["policy"]["weight_decay"], "dropout": sp["policy"]["dropout"],
+           "prior": sp["policy"].get("prior", "none"),
            "best_epoch": run["best_epoch"], "split": split, "rule": rule}
     row.update(run["eval"][str(int(cost))][f"{split}_{rule}"])
     row.update({k: v for k, v in run[f"mech_{split}"].items()})

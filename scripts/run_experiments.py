@@ -57,22 +57,23 @@ def stage_search(args) -> dict:
     rng = random.Random(340)
     space = {
         "hidden": [[32], [64, 32], [128, 64], [64, 64, 32]],
-        "lr": [3e-4, 1e-3, 3e-3],
-        "weight_decay": [0.0, 1e-4, 1e-3, 1e-2],
+        "lr": [1e-4, 3e-4, 1e-3, 3e-3],
+        "weight_decay": [0.0, 1e-4, 1e-3, 1e-2, 1e-1],
         "dropout": [0.0, 0.1, 0.3],
         "chunk_len": [126, 252],
         "features": list(FEATURE_SETS),
+        "prior": ["none", "ew", "minvar"],
     }
     # config 0 replicates the notebook as closely as the new trainer allows
     configs = [{"hidden": [32], "lr": 1e-3, "weight_decay": 0.0, "dropout": 0.0,
-                "chunk_len": 252, "features": "notebook"}]
+                "chunk_len": 252, "features": "notebook", "prior": "none"}]
     while len(configs) < args.n_search:
         c = {k: rng.choice(v) for k, v in space.items()}
         if c not in configs:
             configs.append(c)
     specs = []
     for c in configs:
-        pol = {k: c[k] for k in ("hidden", "lr", "weight_decay", "dropout", "chunk_len")}
+        pol = {k: c[k] for k in ("hidden", "lr", "weight_decay", "dropout", "chunk_len", "prior")}
         pol.update(arch="mlp", epochs=args.epochs, seed=0)
         specs.append(make_spec(FEATURE_SETS[c["features"]], pol, eval_costs=[10],
                                source=args.source))
@@ -81,6 +82,8 @@ def stage_search(args) -> dict:
     for i, (c, r) in enumerate(zip(configs, runs)):
         row = flatten(r, 10, "val")
         row.update(config_id=i, feature_set=c["features"], chunk_len=c["chunk_len"])
+        row.update({f"monthly_{k}": v for k, v in flatten(r, 10, "val", "monthly").items()
+                    if k in ("score", "sharpe", "ann_turnover")})
         rows.append(row)
     df = pd.DataFrame(rows).sort_values("score", ascending=False)
     write(df, "search.csv")
@@ -92,7 +95,7 @@ def stage_search(args) -> dict:
 
 def base_from_best(best: dict, args) -> tuple[dict, dict]:
     feats = dict(FEATURE_SETS[best["features"]])
-    pol = {k: best[k] for k in ("hidden", "lr", "weight_decay", "dropout", "chunk_len")}
+    pol = {k: best[k] for k in ("hidden", "lr", "weight_decay", "dropout", "chunk_len", "prior")}
     pol.update(arch="mlp", epochs=args.epochs)
     return feats, pol
 
@@ -210,7 +213,7 @@ def main():
     ap.add_argument("--stage", default="all", choices=["all", "search", "variations", "final"])
     ap.add_argument("--source", default="french", choices=["french", "synthetic"])
     ap.add_argument("--workers", type=int, default=None)
-    ap.add_argument("--n-search", type=int, default=40)
+    ap.add_argument("--n-search", type=int, default=60)
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--final-seeds", type=int, default=10)
     ap.add_argument("--epochs", type=int, default=150)
