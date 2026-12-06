@@ -1,0 +1,81 @@
+"""Neural networks: three allocation policies and the rebalancing gate.
+
+All policies end in a softmax, so weights are non-negative and sum to one
+(long-only, fully invested), as the proposal specifies. The MLP is a deeper,
+regularised version of the 65-32-10 network in Soumya Mehta's notebook.
+Written with AI assistance (Claude).
+"""
+from __future__ import annotations
+
+import torch
+from torch import nn
+
+
+class LinearPolicy(nn.Module):
+    """features -> softmax. The 'is a hidden layer needed at all?' baseline."""
+
+    def __init__(self, n_features: int, n_assets: int, **_):
+        super().__init__()
+        self.net = nn.Linear(n_features, n_assets)
+
+    def forward(self, x, seq=None):
+        return torch.softmax(self.net(x), dim=-1)
+
+
+class MLPPolicy(nn.Module):
+    """features -> hidden layers (ReLU, dropout) -> softmax."""
+
+    def __init__(self, n_features: int, n_assets: int, hidden=(64, 32), dropout=0.1, **_):
+        super().__init__()
+        layers, d = [], n_features
+        for h in hidden:
+            layers += [nn.Linear(d, h), nn.ReLU(), nn.Dropout(dropout)]
+            d = h
+        layers.append(nn.Linear(d, n_assets))
+        self.net = nn.Sequential(*layers)
+
+    def forward(self, x, seq=None):
+        return torch.softmax(self.net(x), dim=-1)
+
+
+class LSTMPolicy(nn.Module):
+    """LSTM over the last ``window`` days of raw industry returns, concatenated
+    with the summary features, then a linear layer and softmax."""
+
+    def __init__(self, n_features: int, n_assets: int, lstm_hidden=32, dropout=0.1, **_):
+        super().__init__()
+        self.lstm = nn.LSTM(n_assets, lstm_hidden, batch_first=True)
+        self.head = nn.Sequential(nn.Dropout(dropout),
+                                  nn.Linear(lstm_hidden + n_features, 32), nn.ReLU(),
+                                  nn.Linear(32, n_assets))
+
+    def forward(self, x, seq=None):
+        # returns are ~1e-2; scale so the LSTM sees unit-ish inputs
+        _, (h, _) = self.lstm(seq * 50.0)
+        return torch.softmax(self.head(torch.cat([h[-1], x], dim=-1)), dim=-1)
+
+
+POLICIES = {"linear": LinearPolicy, "mlp": MLPPolicy, "lstm": LSTMPolicy}
+
+
+class RebalanceGate(nn.Module):
+    """Chooses the fraction f in [0, 1] of the gap (target - holdings) to trade.
+
+    Inputs: current holdings, target, total gap sum|target - holdings|, and a
+    few market-state features (e.g. recent market volatility, average
+    correlation). The bias is initialised so f starts near ``init_fraction``.
+    """
+
+    def __init__(self, n_assets: int, n_state: int, hidden=16, init_fraction=0.5):
+        super().__init__()
+        self.net = nn.Sequential(nn.Linear(2 * n_assets + 1 + n_state, hidden), nn.Tanh(),
+                                 nn.Linear(hidden, hidden), nn.Tanh(), nn.Linear(hidden, 1))
+        with torch.no_grad():
+            self.net[-1].bias.fill_(torch.logit(torch.tensor(init_fraction)).item())
+
+    def forward(self, holdings, target, state):
+        gap = (target - holdings).abs().sum(dim=-1, keepdim=True)
+        # scale weights so inputs are O(1) regardless of the number of assets
+        n = holdings.shape[-1]
+        z = torch.cat([holdings * n, target * n, gap * 10.0, state], dim=-1)
+        return torch.sigmoid(self.net(z)).squeeze(-1)
