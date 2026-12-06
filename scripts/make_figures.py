@@ -1,0 +1,299 @@
+"""Build every figure and table in the paper from results/.
+
+    python scripts/make_figures.py                  # real results -> figures/
+    python scripts/make_figures.py --source synthetic
+
+Written with AI assistance (Claude).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.ticker import PercentFormatter  # noqa: E402
+
+from rebalance.pipeline import load_data, state_frame  # noqa: E402
+from rebalance.viz import (RULE_COLORS, SEQ, SERIES, TARGET_COLORS, TEXT, TEXT2,  # noqa: E402
+                           shade_periods, style)
+
+RULE_LABEL = {"daily": "Trade fully daily", "monthly": "Trade fully monthly",
+              "band": "No-trade band", "fraction": "Constant partial trade",
+              "gate": "Learned gate", "hold": "Buy and hold"}
+
+
+def save(fig, out: Path, name: str):
+    fig.savefig(out / f"{name}.png"); fig.savefig(out / f"{name}.pdf"); plt.close(fig)
+    print("wrote", out.name + "/" + name)
+
+
+def fig_data(data, out, periods):
+    ew = data.returns.loc["1990":].mean(axis=1)
+    st = state_frame(data).loc["1990":]
+    fig, axes = plt.subplots(2, 1, figsize=(7, 4.2), sharex=True)
+    ax = axes[0]
+    ax.plot((1 + ew).cumprod(), color=SERIES[0])
+    ax.set_yscale("log"); ax.set_ylabel("Value of $1, log scale")
+    ax.set_title("Equal-weight portfolio of the 10 industries", loc="left")
+    shade_periods(ax, periods)
+    ax = axes[1]
+    ax.plot(st["mktvol60"] * np.sqrt(252), color=SERIES[0], label="Market volatility (60-day, annualised)")
+    ax.plot(st["avgcorr60"], color=SERIES[1], label="Average industry correlation (60-day)")
+    ax.set_ylim(0, 1); ax.legend(loc="upper left", ncol=2)
+    shade_periods(ax, {k: v for k, v in periods.items()}, alpha=1.0)
+    for a in axes:
+        for t in a.texts[len(periods):]:
+            pass
+    fig.tight_layout(); save(fig, out, "fig1_data")
+
+
+def fig_training(res, out):
+    var = pd.read_csv(res / "variations.csv")
+    runs_dir = res / "runs"
+    # curves for the base config at 10 bps (group 'cost', train_cost 10)
+    import hashlib
+    hist = []
+    for p in runs_dir.glob("*.json"):
+        r = json.loads(p.read_text())
+        sp = r["spec"]["policy"]
+        if sp["train_cost_bps"] == 10 and sp["risk_penalty"] == 5 and sp["arch"] == "mlp" \
+                and r["spec"]["eval_costs"] == [0, 5, 10, 25, 50] \
+                and len(r["spec"]["features"]["lookbacks"]) > 1:
+            hist.append(np.array(r["history"]))
+    if not hist:
+        return
+    fig, axes = plt.subplots(1, 2, figsize=(7, 2.6), sharex=True)
+    for h in hist:
+        axes[0].plot(h[:, 0], h[:, 1], color=SERIES[0], alpha=0.5, lw=1)
+        axes[1].plot(h[:, 0], h[:, 2], color=SERIES[1], alpha=0.5, lw=1)
+    axes[0].set_title("Training score (1990-2014)", loc="left")
+    axes[1].set_title("Validation score (2015-2019)", loc="left")
+    for a in axes:
+        a.set_xlabel("Epoch"); a.set_ylabel("Mean - 5 x variance, annualised")
+    fig.tight_layout(); save(fig, out, "fig3_training")
+
+
+def table_final(res, out):
+    g = pd.read_csv(res / "final_grid.csv")
+    t = g[(g.split == "test") & (g.cost == 10)].copy()
+    t["Sharpe (95% CI of diff vs 1/N monthly)"] = t.apply(
+        lambda r: f"{r.sharpe:.2f} ({r.dsharpe_lo:+.2f}, {r.dsharpe_hi:+.2f})", axis=1)
+    piv = t.pivot(index="target", columns="rule", values="Sharpe (95% CI of diff vs 1/N monthly)")
+    piv = piv.reindex(index=["1/N", "MinVar", "TwoStage", "MLP"],
+                      columns=[c for c in RULE_LABEL if c in piv.columns])
+    piv.columns = [RULE_LABEL[c] for c in piv.columns]
+    piv.to_csv(out / "table1_test_sharpe_10bps.csv")
+    (out / "table1_test_sharpe_10bps.md").write_text(piv.to_markdown())
+    full = t[["target", "rule", "ann_return", "ann_vol", "sharpe", "max_drawdown", "ann_turnover",
+              "dsharpe_diff", "dsharpe_lo", "dsharpe_hi", "param"]].round(3)
+    full.to_csv(out / "table2_test_full_10bps.csv", index=False)
+    (out / "table2_test_full_10bps.md").write_text(full.to_markdown(index=False))
+    print("wrote tables 1-2")
+
+
+def fig_cost(res, out):
+    g = pd.read_csv(res / "final_grid.csv")
+    t = g[g.split == "test"]
+    rules = [r for r in ["monthly", "fraction", "band", "gate"] if r in t.rule.unique()]
+    fig, axes = plt.subplots(1, len(rules), figsize=(7.5, 2.6), sharey=True)
+    for ax, rule in zip(np.atleast_1d(axes), rules):
+        for tname, col in TARGET_COLORS.items():
+            d = t[(t.rule == rule) & (t.target == tname)].sort_values("cost")
+            if len(d):
+                ax.plot(d.cost, d.sharpe, "-o", color=col, ms=4, label=tname)
+        ax.set_title(RULE_LABEL[rule], loc="left"); ax.set_xlabel("Cost (bps per $ traded)")
+    np.atleast_1d(axes)[0].set_ylabel("Test Sharpe ratio (2020-2025)")
+    np.atleast_1d(axes)[0].legend(loc="lower left")
+    fig.tight_layout(); save(fig, out, "fig4_cost_sensitivity")
+
+
+def fig_wealth(res, out, periods_test):
+    net = pd.read_csv(res / "test_daily_net_10bps.csv", index_col=0, parse_dates=True)
+    g = pd.read_csv(res / "final_grid.csv")
+    v = g[(g.split == "val") & (g.cost == 10)]
+    fig, ax = plt.subplots(figsize=(7, 3))
+    for tname, col in TARGET_COLORS.items():
+        # the rule chosen on validation for this target
+        best = v[v.target == tname].sort_values("score").iloc[-1].rule
+        key = f"{tname}|{best}"
+        if key in net:
+            ax.plot((1 + net[key]).cumprod(), color=col, label=f"{tname} + {RULE_LABEL[best].lower()}")
+    ax.plot((1 + net["1/N|monthly"]).cumprod(), color=TEXT2, lw=1, ls="--", label="1/N monthly (benchmark)")
+    shade_periods(ax, periods_test)
+    ax.set_ylabel("Value of $1, net of 10 bps costs"); ax.legend(loc="upper left", fontsize=7)
+    ax.set_title("Test period: each target with the trading rule picked on validation", loc="left")
+    fig.tight_layout(); save(fig, out, "fig5_test_wealth")
+
+
+def fig_gate(res, data, out):
+    p = res / "gate_fractions_MLP.csv"
+    if not p.exists():
+        return
+    f = pd.read_csv(p, index_col=0, parse_dates=True).iloc[:, 0]
+    st = state_frame(data).loc[f.index]
+    vol = st["mktvol20"] * np.sqrt(252)
+    fig, axes = plt.subplots(1, 2, figsize=(7.5, 2.8))
+    axes[0].plot(f.index, f, color=SERIES[0], lw=1)
+    axes[0].set_ylabel("Fraction of gap traded"); axes[0].set_title("Learned gate over the test period", loc="left")
+    axes[0].yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+    axes[1].scatter(vol, f, s=6, color=SERIES[0], alpha=0.4, lw=0)
+    rho = np.corrcoef(vol, f)[0, 1]
+    axes[1].set_xlabel("Market volatility (20-day, annualised)")
+    axes[1].set_title(f"Gate vs volatility (correlation {rho:+.2f})", loc="left")
+    axes[1].yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+    fig.tight_layout(); save(fig, out, "fig6_gate")
+
+
+def _agg(df, key):
+    return df.groupby(key).agg(m=("sharpe", "mean"), s=("sharpe", "std"),
+                               turn=("ann_turnover", "mean"), tch=("target_change", "mean"),
+                               dist=("dist_from_ew", "mean"), effn=("eff_n_target", "mean"),
+                               vol=("ann_vol", "mean"), ret=("ann_excess", "mean")).reset_index()
+
+
+def fig_variations(res, out):
+    v = pd.read_csv(res / "variations.csv")
+    v = v[(v.split == "val") & (v.rule == "daily")]
+    fig, axes = plt.subplots(2, 3, figsize=(8, 5))
+    # cost: trained and evaluated at the same cost
+    c = v[(v.group == "cost") & (v.train_cost == v.eval_cost)]
+    a = _agg(c, "train_cost")
+    ax = axes[0, 0]
+    ax.errorbar(a.train_cost, a.m, yerr=a.s, fmt="-o", color=SERIES[0], ms=4, capsize=2)
+    ax.set_xlabel("Trading cost (bps)"); ax.set_ylabel("Validation Sharpe")
+    ax.set_title("A. Cost: performance", loc="left")
+    ax = axes[1, 0]
+    ax.plot(a.train_cost, a.tch, "-o", color=SERIES[1], ms=4, label="Daily target change")
+    ax.plot(a.train_cost, a.dist, "-o", color=SERIES[2], ms=4, label="Distance from 1/N")
+    ax.set_xlabel("Trading cost (bps)"); ax.set_ylabel("Sum of |weight changes|")
+    ax.set_title("B. Cost: behaviour", loc="left"); ax.legend(fontsize=7)
+    # lookback
+    l = v[(v.group == "lookback") & (v.eval_cost == 10)].copy()
+    l["L"] = l.lookbacks.astype(int)
+    a = _agg(l, "L")
+    ax = axes[0, 1]
+    ax.errorbar(a.L, a.m, yerr=a.s, fmt="-o", color=SERIES[0], ms=4, capsize=2)
+    ax.set_xscale("log"); ax.set_xticks(a.L); ax.set_xticklabels(a.L)
+    ax.set_xlabel("Lookback (days)"); ax.set_ylabel("Validation Sharpe")
+    ax.set_title("C. Lookback: performance", loc="left")
+    ax = axes[1, 1]
+    ax.plot(a.L, a.tch, "-o", color=SERIES[1], ms=4)
+    ax.set_xscale("log"); ax.set_xticks(a.L); ax.set_xticklabels(a.L)
+    ax.set_xlabel("Lookback (days)"); ax.set_ylabel("Daily target change")
+    ax.set_title("D. Lookback: behaviour", loc="left")
+    # risk penalty frontier
+    r = v[(v.group == "risk") & (v.eval_cost == 10)]
+    a = _agg(r, "risk_penalty")
+    ax = axes[0, 2]
+    ax.plot(a.vol, a.ret, "-o", color=SERIES[0], ms=4)
+    for _, row in a.iterrows():
+        ax.annotate(f"{row.risk_penalty:g}", (row.vol, row.ret), textcoords="offset points",
+                    xytext=(4, 2), fontsize=7, color=TEXT2)
+    ax.set_xlabel("Validation volatility"); ax.set_ylabel("Validation excess return")
+    ax.set_title("E. Risk penalty: frontier", loc="left")
+    # architecture
+    ar = v[(v.group == "arch") & (v.eval_cost == 10)]
+    a = _agg(ar, "arch").set_index("arch").reindex(["linear", "mlp", "lstm"]).reset_index()
+    ax = axes[1, 2]
+    ax.bar(a.arch, a.m, yerr=a.s, color=SERIES[0], width=0.6, capsize=3)
+    ax.set_ylabel("Validation Sharpe"); ax.set_title("F. Architecture", loc="left")
+    fig.tight_layout(); save(fig, out, "fig7_variations")
+
+
+def fig_heatmaps(res, out):
+    from matplotlib.colors import LinearSegmentedColormap
+    cmap = LinearSegmentedColormap.from_list("seq", SEQ)
+    v = pd.read_csv(res / "variations.csv")
+    v = v[(v.split == "val") & (v.rule == "daily")]
+    fig, axes = plt.subplots(1, 2, figsize=(8, 3))
+    g = v[(v.group == "grid") & (v.train_cost == v.eval_cost)]
+    m = g.groupby(["risk_penalty", "train_cost"]).sharpe.mean().unstack()
+    for ax, mat, title, xl, yl in [
+        (axes[0], m, "A. Validation Sharpe: cost x risk penalty", "Trading cost (bps)", "Risk penalty"),
+        (axes[1], v[v.group == "cost"].groupby(["train_cost", "eval_cost"]).sharpe.mean().unstack(),
+         "B. Train cost vs evaluation cost", "Evaluation cost (bps)", "Training cost (bps)")]:
+        im = ax.imshow(mat.to_numpy(), cmap=cmap, aspect="auto", origin="lower")
+        ax.set_xticks(range(mat.shape[1])); ax.set_xticklabels([f"{x:g}" for x in mat.columns])
+        ax.set_yticks(range(mat.shape[0])); ax.set_yticklabels([f"{x:g}" for x in mat.index])
+        ax.set_xlabel(xl); ax.set_ylabel(yl); ax.set_title(title, loc="left"); ax.grid(False)
+        thr = np.nanmean(mat.to_numpy())
+        for i in range(mat.shape[0]):
+            for j in range(mat.shape[1]):
+                val = mat.iloc[i, j]
+                ax.text(j, i, f"{val:.2f}", ha="center", va="center", fontsize=7,
+                        color="white" if val > thr else TEXT)
+        fig.colorbar(im, ax=ax, shrink=0.8, label="Sharpe")
+    fig.tight_layout(); save(fig, out, "fig8_heatmaps")
+
+
+def fig_weights(res, out, periods_test):
+    p = res / "targets_test_MLP.csv"
+    if not p.exists():
+        return
+    w = pd.read_csv(p, index_col=0, parse_dates=True)
+    cols = list(w.columns)
+    n = len(cols)
+    fig, axes = plt.subplots(2, (n + 1) // 2, figsize=(9, 3.4), sharex=True, sharey=True)
+    for ax, c in zip(axes.flat, cols):
+        ax.plot(w.index, w[c], color=SERIES[0], lw=1)
+        ax.axhline(1 / n, color=TEXT2, lw=0.7, ls="--")
+        ax.set_title(c, loc="left", fontsize=8)
+        ax.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+        ax.tick_params(axis="x", labelrotation=45, labelsize=6)
+    fig.suptitle("MLP target weight by industry, test period (dashed: 1/N)", x=0.01, ha="left", fontsize=10)
+    fig.tight_layout(); save(fig, out, "fig9_mlp_weights")
+
+
+def fig_method(out):
+    fig, ax = plt.subplots(figsize=(7.5, 1.9)); ax.axis("off")
+    boxes = [("Past returns\n(through day t-1)", 0.02), ("Features\n(momentum, volatility,\ncorrelation, market)", 0.21),
+             ("Allocation target\n1/N, MinVar, TwoStage,\nor MLP (softmax)", 0.43),
+             ("Trading rule\ncalendar, band, constant,\nor learned gate", 0.65),
+             ("Backtester\ncosts, drift, turnover\n-> net return day t", 0.85)]
+    for text, x in boxes:
+        ax.text(x + 0.065, 0.5, text, ha="center", va="center", fontsize=7.5, color=TEXT,
+                bbox=dict(boxstyle="round,pad=0.5", fc="#f5f9ff", ec=SERIES[0], lw=1))
+    for (_, x1), (_, x2) in zip(boxes[:-1], boxes[1:]):
+        ax.annotate("", xy=(x2 - 0.005, 0.5), xytext=(x1 + 0.14, 0.5),
+                    arrowprops=dict(arrowstyle="->", color=TEXT2, lw=1))
+    ax.text(0.5, 0.02, "End-to-end training: gradients of (mean - risk penalty x variance) of net returns "
+            "flow back through the backtester into the MLP and the gate", ha="center", fontsize=7, color=TEXT2)
+    ax.set_xlim(0, 1); ax.set_ylim(0, 1)
+    save(fig, out, "fig2_method")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--source", default="french", choices=["french", "synthetic"])
+    a = ap.parse_args()
+    res = ROOT / ("results" if a.source == "french" else "results_synthetic")
+    out = ROOT / ("figures" if a.source == "french" else "results_synthetic/figures")
+    out.mkdir(parents=True, exist_ok=True)
+    style()
+    data = load_data(a.source)
+    s = data.splits
+    periods = {"validation": (s["val"][0], s["val"][-1]), "test": (s["test"][0], s["test"][-1])}
+    covid = {"COVID crash": ("2020-02-19", "2020-04-30"), "2022 bear market": ("2022-01-03", "2022-10-12")} \
+        if a.source == "french" else {}
+    fig_method(out)
+    fig_data(data, out, periods)
+    fig_training(res, out)
+    table_final(res, out)
+    fig_cost(res, out)
+    fig_wealth(res, out, covid)
+    fig_gate(res, data, out)
+    fig_variations(res, out)
+    fig_heatmaps(res, out)
+    fig_weights(res, out, covid)
+
+
+if __name__ == "__main__":
+    main()
