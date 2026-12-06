@@ -254,6 +254,34 @@ def fig_weights(res, out, periods_test):
     fig.tight_layout(); save(fig, out, "fig9_mlp_weights")
 
 
+def fig_walkforward(res, out):
+    p = res / "walkforward_daily.csv"
+    if not p.exists():
+        return
+    d = pd.read_csv(p, index_col=0, parse_dates=True)
+    y = pd.read_csv(res / "walkforward_years.csv")
+    show = {"1/N": SERIES[0], "MinVar": SERIES[1], "MLP-free @10": SERIES[3],
+            "Selected on last 5 years": TEXT2}
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.2), gridspec_kw={"width_ratios": [1.3, 1]})
+    ax = axes[0]
+    for c, col in show.items():
+        ax.plot((1 + d[c]).cumprod(), color=col, lw=1.4, ls="--" if c.startswith("Selected") else "-", label=c)
+    ax.set_yscale("log"); ax.set_ylabel("Value of $1, net of 10 bps (log)")
+    from matplotlib.ticker import FixedLocator, FuncFormatter, NullLocator
+    ax.yaxis.set_major_locator(FixedLocator([0.75, 1, 1.5, 2, 3, 4, 6, 8]))
+    ax.yaxis.set_minor_locator(NullLocator())
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"${v:g}"))
+    ax.set_title("A. Walk-forward, 2005-2025", loc="left"); ax.legend(loc="upper left", fontsize=7)
+    ax = axes[1]
+    piv = y.pivot(index="year", columns="candidate", values="test_sharpe")
+    diff = piv["MinVar"] - piv["1/N"]
+    ax.bar(diff.index, diff.values, color=[SERIES[1] if v > 0 else SERIES[0] for v in diff.values], width=0.7)
+    ax.axhline(0, color=TEXT2, lw=0.8)
+    ax.set_ylabel("Sharpe(MinVar) - Sharpe(1/N)")
+    ax.set_title(f"B. MinVar beats 1/N in {(diff > 0).sum()} of {len(diff)} years", loc="left")
+    fig.tight_layout(); save(fig, out, "fig10_walkforward")
+
+
 def fig_method(out):
     fig, ax = plt.subplots(figsize=(7.5, 1.9)); ax.axis("off")
     boxes = [("Past returns\n(through day t-1)", 0.02), ("Features\n(momentum, volatility,\ncorrelation, market)", 0.21),
@@ -296,6 +324,8 @@ def main():
     fig_variations(res, out, "tilt")
     fig_heatmaps(res, out)
     fig_weights(res, out, covid)
+    if a.source == "french":
+        fig_walkforward(res, out)
 
 
 if __name__ == "__main__":

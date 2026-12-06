@@ -297,3 +297,15 @@ exponential moving average. 5 seeds, 10 bps evaluation
 - This explains both the validation gain (a good static defensive mix for
   2015-2019) and its disappearance on test and in the walk-forward. On test
   the 10 bps model, which stays near 1/N, has Sharpe 0.61 vs 0.51.
+
+## 2026-12-06 - Seed and year robustness of the test results
+
+- **Seeds do not drive the results.** Evaluated one seed at a time, MLP-free's
+  test Sharpe ranges 0.504-0.520 (s.d. 0.005) and MLP-tilt's 0.305-0.311
+  (s.d. 0.002). The gaps between strategies are 20-60 times larger than the
+  seed noise, so the uncertainty that matters is market uncertainty (the
+  bootstrap intervals), not training randomness (`results/test_by_seed.csv`).
+- **Year by year** (`results/test_by_year.csv`, Figure 10), MinVar's
+  underperformance is concentrated in 2021 and 2023-2025, and it beat 1/N
+  in 2022, the bear market. Over the 21-year walk-forward MinVar beats 1/N in
+  9 years, with its largest losses in 2023 and 2024.

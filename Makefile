@@ -15,6 +15,9 @@ smoke:              ## run the full pipeline on synthetic data in ~1 minute
 
 reproduce:          ## every experiment, table and figure in the paper (~1-2 h on 4 cores)
 	$(PY) scripts/run_experiments.py --stage all
+	$(PY) scripts/run_walkforward.py
+	$(PY) scripts/run_mechanism.py
+	$(PY) scripts/run_robustness.py
 	$(PY) scripts/make_figures.py
 	$(PY) scripts/make_tables.py
 

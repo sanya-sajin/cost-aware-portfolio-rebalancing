@@ -24,7 +24,9 @@ Test period 2020–2025, net of 10 bps costs. Every model, threshold and stoppin
 3. **Charging costs during training regularises.** The free-form MLP trained at 50 bps matches or beats every other training cost at every evaluation cost, including zero ([Figure 8](figures/fig8_heatmaps.png)).
 4. **How to trade matters most for noisy targets.** Trading 2% of the gap per day lifts TwoStage from 0.22 to 0.52 and cuts turnover from 11.5 to 4.8 per year. For stable targets every rule is within 0.02.
 5. **The learned gate is state-dependent** (correlation +0.73 with market volatility): it barely trades in calm markets and trades fully in crises. It still does not beat a tuned constant fraction.
-6. **Architecture hardly matters once there is structure.** Linear, MLP and LSTM tilt models differ by under 0.001 in validation score. Without a prior, the linear policy trades 27× a year.
+6. **Over 21 years (walk-forward, 2005–2025) the picture is a tie.** Retrained yearly, MinVar matches 1/N on Sharpe (0.56 vs 0.55) with 4 points less volatility and a much smaller worst drawdown (−37% vs −53%). Picking each year's model from the previous five years does worse than any fixed choice (0.53) ([Figure 10](figures/fig10_walkforward.png)).
+7. **Why cost-aware training helped on validation:** a smoothness penalty at the true cost reproduces it exactly, and the network ends up outputting a static allocation. That allocation suited 2015–2019 but not later years.
+8. **Architecture hardly matters once there is structure.** Linear, MLP and LSTM tilt models differ by under 0.001 in validation score. Without a prior, the linear policy trades 27× a year.
 
 <p align="center"><img src="figures/fig5_test_wealth.png" width="85%"></p>
 <p align="center"><img src="figures/replay_mlp_gate.gif" width="85%"><br><em><code>rebalance replay --target mlp --rule gate</code></em></p>
@@ -147,6 +149,9 @@ The MLP is trained on mini-batches of one-year chunks with AdamW, gradient clipp
 | --- | --- | --- |
 | `search` | 40-configuration random search of MLP size, learning rate, weight decay, dropout, chunk length and feature set, scored on validation | `results/search.csv`, `results/best_config.json` |
 | `variations` | Cost (0–50 bps, plus a train-cost × evaluation-cost grid), lookback (5–252 days), risk penalty (0–20), architecture, and a cost × risk-penalty grid; 5 seeds each | `results/variations.csv` |
+| `walkforward` (`scripts/run_walkforward.py`) | Retrain every candidate yearly 2005–2025, select on the previous five years, test on the next | `results/walkforward_*.csv` |
+| `mechanism` (`scripts/run_mechanism.py`) | Smoothness penalty and post-hoc smoothing vs. training at a high cost | `results/mechanism.csv` |
+| `robustness` (`scripts/run_robustness.py`) | Test results per seed and per calendar year | `results/test_by_*.csv` |
 | `final` | The 5 × 6 grid at 5 cost levels with gates trained per target and cost; bootstrap intervals; saves trained models | `results/final_grid.csv`, `models/` |
 
 ```bash
