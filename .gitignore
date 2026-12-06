@@ -7,3 +7,9 @@ results/runs/
 data/raw/*.zip
 !data/raw/.gitkeep
 .venv/
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/

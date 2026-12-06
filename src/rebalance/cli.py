@@ -33,8 +33,12 @@ MODELS = ROOT / "models"
 
 
 # ------------------------------------------------------------------ model loading
-def load_ensemble(n_assets: int):
-    paths = sorted(MODELS.glob("mlp_seed*.pt"))
+MODEL_FILES = {"free": ("mlpfree_seed*.pt", "gate_MLP-free_10bps.pt"),
+               "tilt": ("mlp_seed*.pt", "gate_MLP-tilt_10bps.pt")}
+
+
+def load_ensemble(n_assets: int, model: str = "free"):
+    paths = sorted(MODELS.glob(MODEL_FILES[model][0]))
     if not paths:
         sys.exit("No trained models in models/. Run `make reproduce` (or "
                  "`python scripts/run_experiments.py --stage final`) first.")
@@ -51,10 +55,10 @@ def load_ensemble(n_assets: int):
     return models, scaler, fcfg, ck["feature_names"], ck["spec"]["policy"].get("prior", "none")
 
 
-def load_gate(n_assets: int, data) -> tuple[RebalanceGate | None, Standardizer]:
+def load_gate(n_assets: int, data, model: str = "free") -> tuple[RebalanceGate | None, Standardizer]:
     st = state_frame(data)
     sc = Standardizer().fit(st.loc[data.splits["train"]])
-    path = MODELS / "gate_MLP-tilt_10bps.pt"
+    path = MODELS / MODEL_FILES[model][1]
     if not path.exists():
         return None, sc
     g = RebalanceGate(n_assets, st.shape[1])
@@ -62,9 +66,9 @@ def load_gate(n_assets: int, data) -> tuple[RebalanceGate | None, Standardizer]:
     return g, sc
 
 
-def mlp_targets(data, index, extend_one_day=False) -> pd.DataFrame:
+def mlp_targets(data, index, extend_one_day=False, model: str = "free") -> pd.DataFrame:
     """Ensemble MLP targets on ``index`` (optionally for the next trading day)."""
-    models, scaler, fcfg, names, prior = load_ensemble(data.returns.shape[1])
+    models, scaler, fcfg, names, prior = load_ensemble(data.returns.shape[1], model)
     r, f = data.returns, data.factors
     if extend_one_day:
         nxt = r.index[-1] + pd.offsets.BDay(1)
@@ -95,8 +99,8 @@ def cmd_recommend(a) -> None:
         h = h / h.sum()
     else:
         h = pd.Series(1 / len(cols), index=cols)
-    target = mlp_targets(data, None, extend_one_day=True).iloc[0]
-    gate, sc = load_gate(len(cols), data)
+    target = mlp_targets(data, None, extend_one_day=True, model=a.model).iloc[0]
+    gate, sc = load_gate(len(cols), data, a.model)
     nxt = target.name
     # gate state for the next day uses data through the last available day
     past = data.returns
@@ -152,10 +156,10 @@ def cmd_replay(a) -> None:
     elif a.target == "minvar":
         tg = min_variance(data.returns, idx)
     else:
-        tg = mlp_targets(data, idx)
+        tg = mlp_targets(data, idx, model=a.model)
     gate = None
     if a.rule == "gate":
-        g, sc = load_gate(r.shape[1], data)
+        g, sc = load_gate(r.shape[1], data, a.model if a.target == "mlp" else "free")
         if g is None:
             sys.exit("No trained gate in models/.")
         S = torch.tensor(sc.transform(state_frame(data).loc[idx]).to_numpy(), dtype=torch.float32)
@@ -189,6 +193,9 @@ def main(argv=None) -> None:
     p.add_argument("--holdings", help="CSV with columns industry,weight (default: equal weight)")
     p.add_argument("--cost-bps", type=float, default=10.0)
     p.add_argument("--portfolio-value", type=float, default=100_000)
+    p.add_argument("--model", choices=["free", "tilt"], default="free",
+                   help="free: cost-regularised MLP (best learned model on test); "
+                        "tilt: MLP tilting around minimum variance")
     p.set_defaults(func=cmd_recommend)
     p = sub.add_parser("replay", help="replay a strategy over history")
     p.add_argument("--target", choices=["ew", "minvar", "mlp"], default="mlp")
@@ -199,6 +206,7 @@ def main(argv=None) -> None:
     p.add_argument("--cost-bps", type=float, default=10.0)
     p.add_argument("--gif", help="save an animated replay to this path")
     p.add_argument("--step", type=int, default=5, help="days per animation frame")
+    p.add_argument("--model", choices=["free", "tilt"], default="free")
     p.set_defaults(func=cmd_replay)
     a = ap.parse_args(argv)
     a.func(a)

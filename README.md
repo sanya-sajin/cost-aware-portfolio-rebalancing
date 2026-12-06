@@ -7,7 +7,29 @@ We allocate across the 10 Fama-French industry portfolios (1990–2025, daily) a
 [![tests](https://github.com/sanya-sajin/cost-aware-portfolio-rebalancing/actions/workflows/tests.yml/badge.svg)](https://github.com/sanya-sajin/cost-aware-portfolio-rebalancing/actions/workflows/tests.yml)
 
 <!-- RESULTS:START -->
-> **Results:** pending the full run on the French data. This section is generated from `results/` by `scripts/make_figures.py`.
+## Key results
+
+Test period 2020–2025, net of 10 bps costs. Every model, threshold and stopping point was chosen on 2015–2019 before this run.
+
+| Allocation target | Test Sharpe (traded monthly) | Best trading rule on test | Volatility | Max drawdown |
+| --- | --- | --- | --- | --- |
+| **1/N** | **0.60** | constant fraction / gate, 0.61 | 20.3% | −36.5% |
+| MLP-free (cost-regularised) | 0.51 | band / fraction, 0.52 | 18.3% | −34.7% |
+| MinVar (Ledoit-Wolf) | 0.31 | buy and hold, 0.36 | 17.1% | −32.8% |
+| MLP-tilt (around MinVar) | 0.31 | buy and hold, 0.36 | 17.1% | −32.7% |
+| TwoStage (ridge → mean-variance) | 0.22 | **constant fraction, 0.52** | 28.0% | −54.9% |
+
+1. **Nothing beats 1/N on test.** No strategy's Sharpe advantage over 1/N has a 95% bootstrap interval above zero, and several are significantly worse.
+2. **Validation winners can be regime bets.** Minimum variance and the MinVar-tilt MLP were best on 2015–2019 (Sharpe 0.78–0.82) but held about 2% tech and 0% durables during the 2020–2025 rally led by those two industries.
+3. **Charging costs during training regularises.** The free-form MLP trained at 50 bps matches or beats every other training cost at every evaluation cost, including zero ([Figure 8](figures/fig8_heatmaps.png)).
+4. **How to trade matters most for noisy targets.** Trading 2% of the gap per day lifts TwoStage from 0.22 to 0.52 and cuts turnover from 11.5 to 4.8 per year. For stable targets every rule is within 0.02.
+5. **The learned gate is state-dependent** (correlation +0.73 with market volatility): it barely trades in calm markets and trades fully in crises. It still does not beat a tuned constant fraction.
+6. **Architecture hardly matters once there is structure.** Linear, MLP and LSTM tilt models differ by under 0.001 in validation score. Without a prior, the linear policy trades 27× a year.
+
+<p align="center"><img src="figures/fig5_test_wealth.png" width="85%"></p>
+<p align="center"><img src="figures/replay_mlp_gate.gif" width="85%"><br><em><code>rebalance replay --target mlp --rule gate</code></em></p>
+
+All figures are in [`figures/`](figures/). The full reasoning, step by step, is in the [research log](docs/RESEARCH_LOG.md).
 <!-- RESULTS:END -->
 
 ---
@@ -29,15 +51,15 @@ We allocate across the 10 Fama-French industry portfolios (1990–2025, daily) a
 
 A portfolio manager makes two decisions: **what to hold** (the target allocation) and **how fast to move toward it** (the trading rule). With transaction costs, the second decision matters as much as the first, yet ML work on portfolios usually focuses only on the first.
 
-We run a controlled **4 × 6 grid**: 4 allocation targets × 6 trading rules, each at 5 cost levels.
+We run a controlled **5 × 6 grid**: 5 allocation targets × 6 trading rules, each at 5 cost levels.
 
 | Allocation target (what to hold) | Trading rule (how to trade) |
 | --- | --- |
 | **1/N**: equal weight | **Daily**: trade fully every day |
 | **MinVar**: long-only minimum variance, Ledoit-Wolf shrinkage | **Monthly**: trade fully on the first day of each month |
 | **TwoStage**: ridge return forecasts → mean-variance (predict, then optimise) | **Band**: trade only when drift exceeds a threshold (tuned on validation) |
-| **MLP**: neural policy trained end to end on net returns | **Fraction**: always trade a fixed fraction of the gap (tuned on validation) |
-| | **Gate**: a neural network picks the fraction from market state |
+| **MLP-free**: neural policy trained end to end on net returns (training cost chosen on validation) | **Fraction**: always trade a fixed fraction of the gap (tuned on validation) |
+| **MLP-tilt**: neural policy that learns tilts around minimum variance | **Gate**: a neural network picks the fraction from market state |
 | | **Hold**: never trade (buy and hold) |
 
 Hypotheses tested in the paper:
@@ -73,6 +95,7 @@ Trained weights are committed in `models/`, so both commands work without retrai
 
 ```bash
 rebalance recommend --holdings examples/my_portfolio.csv --cost-bps 10 --portfolio-value 50000
+rebalance recommend --model tilt          # the MinVar-tilt model instead of the default MLP-free
 ```
 
 This prints the model's target weights, the fraction the learned gate chooses to trade, the resulting trades in dollars, and their estimated cost.
@@ -108,9 +131,11 @@ where *c* is the cost per dollar traded (0–50 bps). One backtester (`src/rebal
 | Model | Architecture |
 | --- | --- |
 | Linear | features → softmax |
-| MLP | features → hidden layers (ReLU, dropout) → softmax; size chosen by random search |
+| MLP | features → hidden layers (ReLU, dropout) → softmax; size chosen by random search (MLP-free: 64-32, MLP-tilt: 32) |
 | LSTM | 32-unit LSTM over the last 60 days of raw returns, joined with the features → softmax |
 | Gate | [holdings, target, gap size, market volatility, average correlation] → 16 → 16 (tanh) → sigmoid |
+
+**Tilt parameterisation.** The first free-form MLP overfit at once: its best validation epoch was epoch 1, when it was still 1/N. A tilt policy outputs `softmax(log w_prior + f(x))` with a zero-initialised last layer, so it starts exactly at a prior portfolio (1/N or minimum variance) and learns deviations from it. The random search then chose the configuration, prior included.
 
 The MLP is trained on mini-batches of one-year chunks with AdamW, gradient clipping and early stopping on validation score. The gate is trained by backpropagating through the day-by-day simulation in 6-month blocks (truncated backpropagation through time). Final MLP targets average a 10-seed ensemble.
 
@@ -122,7 +147,7 @@ The MLP is trained on mini-batches of one-year chunks with AdamW, gradient clipp
 | --- | --- | --- |
 | `search` | 40-configuration random search of MLP size, learning rate, weight decay, dropout, chunk length and feature set, scored on validation | `results/search.csv`, `results/best_config.json` |
 | `variations` | Cost (0–50 bps, plus a train-cost × evaluation-cost grid), lookback (5–252 days), risk penalty (0–20), architecture, and a cost × risk-penalty grid; 5 seeds each | `results/variations.csv` |
-| `final` | The 4 × 6 grid at 5 cost levels with gates trained per target and cost; bootstrap intervals; saves trained models | `results/final_grid.csv`, `models/` |
+| `final` | The 5 × 6 grid at 5 cost levels with gates trained per target and cost; bootstrap intervals; saves trained models | `results/final_grid.csv`, `models/` |
 
 ```bash
 python scripts/run_experiments.py --stage search      # or variations, final, all
@@ -152,7 +177,6 @@ models/            trained MLP ensemble and gates
 results/           experiment outputs (CSV/JSON)
 figures/           figures and tables used in the paper
 notebooks/         00_original_soumya.ipynb, the project's starting point
-paper/             the research paper
 ```
 
 ## Reproducibility
@@ -170,7 +194,7 @@ paper/             the research paper
 
 ## Authors, course context and AI use
 
-**Sanya Sajin** and **Soumya Mehta**. This started as our final project for DS340 (machine learning), Fall 2026. Soumya wrote the original notebook (`notebooks/00_original_soumya.ipynb`): the data loading, monthly benchmark, first allocation MLP and first rebalancing network. Sanya designed and built the research framework in this repository: the controlled grid, baselines, variations study, statistical testing, tool and paper.
+**Sanya Sajin** and **Soumya Mehta**. This started as our final project for DS340 (machine learning), Fall 2026. Soumya wrote the original notebook (`notebooks/00_original_soumya.ipynb`): the data loading, monthly benchmark, first allocation MLP and first rebalancing network. Sanya designed and built the research framework in this repository: the controlled grid, baselines, variations study, statistical testing and tool.
 
 **AI assistance.** The original notebook was written with ChatGPT's help. Code in this repository was written with Claude (Anthropic) as a coding assistant under our direction. Each source file says so in its header, as the course requires. The research design, experimental choices and interpretation of results are ours.
 

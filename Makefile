@@ -16,9 +16,12 @@ smoke:              ## run the full pipeline on synthetic data in ~1 minute
 reproduce:          ## every experiment, table and figure in the paper (~1-2 h on 4 cores)
 	$(PY) scripts/run_experiments.py --stage all
 	$(PY) scripts/make_figures.py
+	$(PY) scripts/make_tables.py
 
 figures:            ## rebuild figures and tables from saved results
 	$(PY) scripts/make_figures.py
+	$(PY) scripts/make_tables.py
+
 
 replay:             ## animated replay of the learned strategy over the test period
 	rebalance replay --target mlp --rule gate --start 2020-01-01 --gif figures/replay_mlp_gate.gif

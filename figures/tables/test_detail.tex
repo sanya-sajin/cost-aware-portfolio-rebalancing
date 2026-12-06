@@ -1,0 +1,16 @@
+\begin{tabular}{llcccccc}
+\toprule
+Target & Rule & Val.\ Sharpe & Test Sharpe & Test return & Test vol. & Max DD & Turnover/yr \\
+\midrule
+1/N & Monthly & 0.68 & 0.60 & 13.9\% & 20.3\% & -36.5\% & 0.41 \\
+1/N & Band & 0.68 & 0.60 & 13.8\% & 20.3\% & -36.2\% & 0.07 \\
+MinVar & Monthly & 0.78 & 0.31 & 6.8\% & 17.1\% & -32.8\% & 1.53 \\
+MinVar & Gate & 0.80 & 0.27 & 6.2\% & 16.9\% & -30.9\% & 1.03 \\
+TwoStage & Monthly & 0.78 & 0.22 & 5.1\% & 28.0\% & -54.9\% & 11.48 \\
+TwoStage & Hold & 1.00 & 0.08 & 2.6\% & 19.0\% & -31.2\% & 0.00 \\
+MLP-free & Monthly & 0.71 & 0.51 & 11.0\% & 18.3\% & -34.7\% & 0.32 \\
+MLP-free & Band & 0.72 & 0.52 & 11.2\% & 18.3\% & -34.8\% & 0.53 \\
+MLP-tilt & Monthly & 0.78 & 0.31 & 6.8\% & 17.1\% & -32.7\% & 1.53 \\
+MLP-tilt & Gate & 0.82 & 0.24 & 5.6\% & 16.9\% & -30.8\% & 1.16 \\
+\bottomrule
+\end{tabular}
