@@ -49,9 +49,6 @@ def fig_data(data, out, periods):
     ax.plot(st["avgcorr60"], color=SERIES[1], label="Average industry correlation (60-day)")
     ax.set_ylim(0, 1); ax.legend(loc="upper left", ncol=2)
     shade_periods(ax, {k: v for k, v in periods.items()}, alpha=1.0)
-    for a in axes:
-        for t in a.texts[len(periods):]:
-            pass
     fig.tight_layout(); save(fig, out, "fig1_data")
 
 
@@ -111,15 +108,16 @@ def fig_cost(res, out):
                 ax.plot(d.cost, d.sharpe, "-o", color=col, ms=4, label=tname)
         ax.set_title(RULE_LABEL[rule], loc="left"); ax.set_xlabel("Cost (bps per $ traded)")
     np.atleast_1d(axes)[0].set_ylabel("Test Sharpe ratio (2020-2025)")
-    np.atleast_1d(axes)[0].legend(loc="lower left")
-    fig.tight_layout(); save(fig, out, "fig4_cost_sensitivity")
+    h, l = np.atleast_1d(axes)[0].get_legend_handles_labels()
+    fig.legend(h, l, loc="lower center", ncol=len(l), bbox_to_anchor=(0.5, -0.04))
+    fig.tight_layout(rect=(0, 0.07, 1, 1)); save(fig, out, "fig4_cost_sensitivity")
 
 
 def fig_wealth(res, out, periods_test):
     net = pd.read_csv(res / "test_daily_net_10bps.csv", index_col=0, parse_dates=True)
     g = pd.read_csv(res / "final_grid.csv")
     v = g[(g.split == "val") & (g.cost == 10)]
-    fig, ax = plt.subplots(figsize=(7, 3))
+    fig, ax = plt.subplots(figsize=(8, 3))
     for tname, col in TARGET_COLORS.items():
         # the rule chosen on validation for this target
         best = v[v.target == tname].sort_values("score").iloc[-1].rule
@@ -128,7 +126,8 @@ def fig_wealth(res, out, periods_test):
             ax.plot((1 + net[key]).cumprod(), color=col, label=f"{tname} + {RULE_LABEL[best].lower()}")
     ax.plot((1 + net["1/N|monthly"]).cumprod(), color=TEXT2, lw=1, ls="--", label="1/N monthly (benchmark)")
     shade_periods(ax, periods_test)
-    ax.set_ylabel("Value of $1, net of 10 bps costs"); ax.legend(loc="upper left", fontsize=7)
+    ax.set_ylabel("Value of $1, net of 10 bps costs")
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=7)
     ax.set_title("Test period: each target with the trading rule picked on validation", loc="left")
     fig.tight_layout(); save(fig, out, "fig5_test_wealth")
 
@@ -159,9 +158,9 @@ def _agg(df, key):
                                vol=("ann_vol", "mean"), ret=("ann_excess", "mean")).reset_index()
 
 
-def fig_variations(res, out):
+def fig_variations(res, out, base="free"):
     v = pd.read_csv(res / "variations.csv")
-    v = v[(v.split == "val") & (v.rule == "daily")]
+    v = v[(v.split == "val") & (v.rule == "daily") & (v.base == base)]
     fig, axes = plt.subplots(2, 3, figsize=(8, 5))
     # cost: trained and evaluated at the same cost
     c = v[(v.group == "cost") & (v.train_cost == v.eval_cost)]
@@ -205,31 +204,34 @@ def fig_variations(res, out):
     ax = axes[1, 2]
     ax.bar(a.arch, a.m, yerr=a.s, color=SERIES[0], width=0.6, capsize=3)
     ax.set_ylabel("Validation Sharpe"); ax.set_title("F. Architecture", loc="left")
-    fig.tight_layout(); save(fig, out, "fig7_variations")
+    fig.suptitle("Variations around the free-form MLP (validation, mean and s.d. over 5 seeds)" if base == "free"
+                 else "Variations around the MinVar-tilt MLP", x=0.01, ha="left", fontsize=10)
+    fig.tight_layout(); save(fig, out, "fig7_variations" + ("" if base == "free" else "_tilt"))
 
 
 def fig_heatmaps(res, out):
     from matplotlib.colors import LinearSegmentedColormap
     cmap = LinearSegmentedColormap.from_list("seq", SEQ)
     v = pd.read_csv(res / "variations.csv")
-    v = v[(v.split == "val") & (v.rule == "daily")]
+    v = v[(v.split == "val") & (v.rule == "daily") & (v.base == "free")]
     fig, axes = plt.subplots(1, 2, figsize=(8, 3))
     g = v[(v.group == "grid") & (v.train_cost == v.eval_cost)]
     m = g.groupby(["risk_penalty", "train_cost"]).sharpe.mean().unstack()
     for ax, mat, title, xl, yl in [
         (axes[0], m, "A. Validation Sharpe: cost x risk penalty", "Trading cost (bps)", "Risk penalty"),
         (axes[1], v[v.group == "cost"].groupby(["train_cost", "eval_cost"]).sharpe.mean().unstack(),
-         "B. Train cost vs evaluation cost", "Evaluation cost (bps)", "Training cost (bps)")]:
+         "B. Sharpe: training cost vs evaluation cost", "Evaluation cost (bps)", "Training cost (bps)")]:
         im = ax.imshow(mat.to_numpy(), cmap=cmap, aspect="auto", origin="lower")
         ax.set_xticks(range(mat.shape[1])); ax.set_xticklabels([f"{x:g}" for x in mat.columns])
         ax.set_yticks(range(mat.shape[0])); ax.set_yticklabels([f"{x:g}" for x in mat.index])
         ax.set_xlabel(xl); ax.set_ylabel(yl); ax.set_title(title, loc="left"); ax.grid(False)
-        thr = np.nanmean(mat.to_numpy())
+        lo, hi = np.nanmin(mat.to_numpy()), np.nanmax(mat.to_numpy())
         for i in range(mat.shape[0]):
             for j in range(mat.shape[1]):
                 val = mat.iloc[i, j]
+                pos = (val - lo) / (hi - lo + 1e-12)
                 ax.text(j, i, f"{val:.2f}", ha="center", va="center", fontsize=7,
-                        color="white" if val > thr else TEXT)
+                        color="white" if pos > 0.55 else TEXT)
         fig.colorbar(im, ax=ax, shrink=0.8, label="Sharpe")
     fig.tight_layout(); save(fig, out, "fig8_heatmaps")
 
@@ -290,7 +292,8 @@ def main():
     fig_cost(res, out)
     fig_wealth(res, out, covid)
     fig_gate(res, data, out)
-    fig_variations(res, out)
+    fig_variations(res, out, "free")
+    fig_variations(res, out, "tilt")
     fig_heatmaps(res, out)
     fig_weights(res, out, covid)
 

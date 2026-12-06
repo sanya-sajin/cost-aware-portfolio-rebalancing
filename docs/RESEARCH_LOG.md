@@ -173,3 +173,56 @@ calmest. With a prior, all three are within 0.001.
    training cost is 50 bps (validation score 0.0248 vs 0.0145).
 2. Keep **MLP-tilt** (the minimum-variance tilt model) as the main learned
    target.
+
+## 2026-12-05 - Final test run (2020-2025): validation rankings did not survive
+
+All choices were frozen on validation before this run: the MLP configs,
+MLP-free's training cost (50 bps), band thresholds, constant fractions and
+gate early stopping. Ten-seed ensembles; one gate per target and cost level.
+Full grid in `results/final_grid.csv`, summary in `figures/table1_*.md`.
+
+Test Sharpe ratios at 10 bps, with 95% bootstrap intervals for the difference
+from 1/N traded monthly:
+
+| Target | Monthly | Constant fraction | Learned gate |
+| --- | --- | --- | --- |
+| 1/N | **0.60** | 0.61 (-0.00, +0.02) | 0.61 (-0.00, +0.02) |
+| MLP-free | 0.51 (-0.28, +0.10) | 0.52 (-0.28, +0.10) | 0.51 (-0.28, +0.10) |
+| MinVar | 0.31 (-0.69, +0.02) | 0.26 (-0.72, -0.02) | 0.27 (-0.75, -0.00) |
+| MLP-tilt | 0.31 (-0.70, +0.02) | 0.26 (-0.73, -0.02) | 0.24 (-0.79, -0.03) |
+| TwoStage | 0.22 (-0.84, +0.04) | 0.52 (-0.42, +0.20) | 0.36 (-0.67, +0.15) |
+
+What happened:
+
+- **The validation winner was a test loser.** MinVar and MLP-tilt led on
+  validation (Sharpe 0.78-0.82) and were the worst non-TwoStage targets on
+  test. Their average test weights were 38% consumer non-durables, 24%
+  health, 12% utilities, and about 2% high tech and 0% durables. In 2020-2025,
+  durables (+29%/yr) and high tech (+23%/yr) led while non-durables returned
+  +5%/yr. MinVar did what it promises (volatility 17.1% vs 20.3% for 1/N, a
+  smaller COVID drawdown of -33% vs -36%, and a smaller 2022 loss of -13% vs
+  -17%), but the low-volatility tilt cost far more in return than it saved
+  in risk.
+- **1/N won, as DeMiguel et al. (2009) would predict.** No target beats 1/N
+  monthly with an interval that excludes zero. Several do significantly
+  worse.
+- **MLP-free was the best learned target** (0.51). Cost-regularised training
+  kept it close to 1/N (it is the only learned model that holds every
+  industry), so it lost less when the low-volatility bet failed.
+- **How to trade matters most when the target is noisy.** For TwoStage, whose
+  ridge forecasts flip the mean-variance optimiser between corner portfolios,
+  trading 2% of the gap per day instead of fully each month raised the test
+  Sharpe from 0.22 to 0.52 and cut turnover from 11.5 to 4.8 per year. For
+  stable targets (1/N, MLP-free), every rule is within 0.02.
+- **The gate became genuinely state-dependent.** Unlike the notebook's
+  constant, the MLP-tilt gate's fraction has a +0.73 correlation with 20-day
+  market volatility. It trades almost nothing in calm markets (median 0.1%)
+  and fully during the COVID crash, the 2022 sell-off and the April 2025
+  shock. The 1/N and MLP-free gates correlate +0.87 and +0.91 with
+  volatility. It still does not beat a tuned constant fraction on test:
+  learning *when* to trade worked, but it did not make money here.
+
+**Decision:** report these results as they are. The paper's contribution is
+the decomposition and the lesson that, with costs and honest testing,
+structure and regularisation matter more than model capacity, and that
+validation-period winners can be regime bets.

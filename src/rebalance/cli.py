@@ -23,7 +23,8 @@ import torch
 from . import backtest as bt
 from .features import FeatureConfig, Standardizer, average_correlation, build_features
 from .metrics import summarize
-from .models import POLICIES, RebalanceGate
+from .models import RebalanceGate
+from .train import PolicyConfig, build_policy
 from .pipeline import load_data, state_frame
 from .targets import equal_weight, min_variance
 
@@ -41,19 +42,19 @@ def load_ensemble(n_assets: int):
     for p in paths:
         ck = torch.load(p, weights_only=False)
         pol = ck["spec"]["policy"]
-        m = POLICIES[pol["arch"]](len(ck["feature_names"]), n_assets,
-                                  hidden=tuple(pol["hidden"]), dropout=pol["dropout"])
+        m = build_policy(PolicyConfig(**{**pol, "hidden": tuple(pol["hidden"])}),
+                         len(ck["feature_names"]), n_assets)
         m.load_state_dict(ck["state_dict"]); m.eval(); models.append(m)
     scaler = Standardizer()
     scaler.mean_ = pd.Series(ck["scaler_mean"]); scaler.std_ = pd.Series(ck["scaler_std"])
     fcfg = FeatureConfig(**ck["spec"]["features"])
-    return models, scaler, fcfg, ck["feature_names"]
+    return models, scaler, fcfg, ck["feature_names"], ck["spec"]["policy"].get("prior", "none")
 
 
 def load_gate(n_assets: int, data) -> tuple[RebalanceGate | None, Standardizer]:
     st = state_frame(data)
     sc = Standardizer().fit(st.loc[data.splits["train"]])
-    path = MODELS / "gate_MLP_10bps.pt"
+    path = MODELS / "gate_MLP-tilt_10bps.pt"
     if not path.exists():
         return None, sc
     g = RebalanceGate(n_assets, st.shape[1])
@@ -63,7 +64,7 @@ def load_gate(n_assets: int, data) -> tuple[RebalanceGate | None, Standardizer]:
 
 def mlp_targets(data, index, extend_one_day=False) -> pd.DataFrame:
     """Ensemble MLP targets on ``index`` (optionally for the next trading day)."""
-    models, scaler, fcfg, names = load_ensemble(data.returns.shape[1])
+    models, scaler, fcfg, names, prior = load_ensemble(data.returns.shape[1])
     r, f = data.returns, data.factors
     if extend_one_day:
         nxt = r.index[-1] + pd.offsets.BDay(1)
@@ -72,8 +73,14 @@ def mlp_targets(data, index, extend_one_day=False) -> pd.DataFrame:
         index = pd.Index([nxt])
     X = scaler.transform(build_features(r, f, fcfg)[names].loc[index])
     x = torch.tensor(X.to_numpy(), dtype=torch.float32)
+    lp = None
+    if prior == "minvar":   # the policy tilts around minimum variance
+        pw = min_variance(r, index)
+        lp = torch.log(torch.tensor(pw.to_numpy(), dtype=torch.float32).clamp_min(1e-4))
+    elif prior == "ew":
+        lp = torch.full((len(index), r.shape[1]), float(np.log(1 / r.shape[1])))
     with torch.no_grad():
-        w = sum(m(x) for m in models).numpy() / len(models)
+        w = sum(m(x, None, lp) for m in models).numpy() / len(models)
     return pd.DataFrame(w, index=index, columns=data.returns.columns)
 
 

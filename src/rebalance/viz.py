@@ -36,10 +36,14 @@ def style() -> None:
     })
 
 
+SHADES = ["#efefef", "#dcdcdc"]
+
+
 def shade_periods(ax, periods: dict, alpha: float = 1.0) -> None:
-    """Shade named date ranges (e.g. validation/test, COVID crash) behind data."""
-    for label, (a, b) in periods.items():
-        ax.axvspan(pd.Timestamp(a), pd.Timestamp(b), color=SHADE, alpha=alpha, zorder=0, lw=0)
+    """Shade named date ranges (e.g. validation/test, COVID crash) behind data,
+    alternating two greys so adjacent periods stay distinguishable."""
+    for k, (label, (a, b)) in enumerate(periods.items()):
+        ax.axvspan(pd.Timestamp(a), pd.Timestamp(b), color=SHADES[k % 2], alpha=alpha, zorder=0, lw=0)
         ax.text(pd.Timestamp(a), 1.0, f" {label}", transform=ax.get_xaxis_transform(),
                 va="top", ha="left", color=TEXT2, fontsize=7)
 
