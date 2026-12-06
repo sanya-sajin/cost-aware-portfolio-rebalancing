@@ -226,3 +226,43 @@ What happened:
 the decomposition and the lesson that, with costs and honest testing,
 structure and regularisation matter more than model capacity, and that
 validation-period winners can be regime bets.
+
+## 2026-12-06 - Walk-forward evaluation over 21 test years
+
+The fixed split rests on one validation window. To check whether the
+2020-2025 result was systematic or one regime, we re-ran the selection
+process every year: for each test year Y from 2005 to 2025, every candidate
+is retrained on 1990..Y-6, scored on Y-5..Y-1, and tested on Y (3 seeds,
+monthly trading, 10 bps). "Selected" picks the candidate with the best
+score over the previous five years, using only information available at
+the time (`scripts/run_walkforward.py`, `results/walkforward_*.csv`).
+
+| Strategy, 2005-2025 | Sharpe | Volatility | Max drawdown |
+| --- | --- | --- | --- |
+| 1/N | 0.545 | 18.6% | -52.8% |
+| MinVar | 0.556 | 14.8% | -37.2% |
+| 50/50 MinVar + 1/N | 0.562 | 16.3% | -44.8% |
+| MLP-free, trained at 10 bps | 0.548 | 17.6% | -47.6% |
+| MLP-free, trained at 50 bps | 0.514 | 17.4% | -48.9% |
+| MLP-tilt around MinVar | 0.556 | 14.8% | -37.2% |
+| MLP-tilt around 1/N, trained at 50 bps | 0.511 | 17.9% | -50.0% |
+| **Selected on the last 5 years** | 0.526 | 15.8% | -45.5% |
+
+No Sharpe difference from 1/N is significant (all bootstrap intervals
+include zero).
+
+What this changes:
+
+- **MinVar's 2020-2025 loss was one regime, not a broken method.** Over 21
+  years it ties 1/N on Sharpe with 4 points less volatility and a much
+  smaller worst drawdown. Year by year it beats 1/N in 9 of 21 years, and
+  its worst stretch is 2023-2025 (tech-led).
+- **Choosing on recent performance does not help.** The year-by-year
+  selection picked MLP-tilt/MinVar in 17 of 21 years and ended below every
+  fixed choice except the two 50 bps models. Five years of history is not
+  enough to tell skill from regime.
+- **Correction to an earlier finding.** Training at 50 bps was the best
+  free-form choice on 2015-2019, but over 21 years it is slightly worse
+  than training at the true 10 bps (0.514 vs 0.548). The regularising
+  effect is real (smoother, lower-turnover targets), but whether it pays off
+  depends on the period. We report the earlier result as period-specific.

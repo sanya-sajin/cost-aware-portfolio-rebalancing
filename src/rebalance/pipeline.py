@@ -99,7 +99,8 @@ def prior_weights(data: Data, prior: str, split: str) -> pd.DataFrame | None:
     """Baseline portfolio that a 'tilt' policy starts from (cached per process)."""
     if prior == "none":
         return None
-    key = (prior, split, data.returns.shape[1], data.splits[split][0])
+    idx = data.splits[split]
+    key = (prior, split, data.returns.shape[1], idx[0], idx[-1], len(idx))
     if key not in _PRIOR_CACHE:
         _PRIOR_CACHE[key] = baseline_targets(prior, data, split)
     return _PRIOR_CACHE[key]
@@ -131,6 +132,8 @@ def baseline_targets(name: str, data: Data, split: str, prep: Prepared | None = 
         return equal_weight(idx, cols)
     if name == "minvar":
         return min_variance(data.returns, idx, **kw)
+    if name == "blend":   # 50% minimum variance + 50% equal weight
+        return 0.5 * min_variance(data.returns, idx, **kw) + 0.5 * equal_weight(idx, cols)
     if name == "twostage":
         allX = pd.concat(prep.X.values())
         return two_stage(allX, data.returns, data.splits["train"], idx, **kw)

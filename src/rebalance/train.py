@@ -62,6 +62,7 @@ class PolicyConfig:
     train_cost_bps: float = 10.0
     eval_cost_bps: float | None = None   # defaults to train cost
     prior: str = "none"                  # "none", "ew" or "minvar": learn tilts around it
+    smooth_penalty: float = 0.0          # extra penalty on squared day-to-day target changes
     seed: int = 0
 
 
@@ -116,7 +117,11 @@ def train_policy(cfg: PolicyConfig, x_tr, r_tr, x_va, r_va, seq_tr=None, seq_va=
                 w = model(xb.flatten(0, 1), sb.flatten(0, 1),
                           None if pb is None else pb.flatten(0, 1)).view(*xb.shape[:2], -1)
             sc = score(net_returns_full_trade(w, rb, c_tr), cfg.risk_penalty)
-            opt.zero_grad(); (-sc).backward()
+            loss = -sc
+            if cfg.smooth_penalty > 0:
+                change = (w[..., 1:, :] - w[..., :-1, :]).pow(2).sum(-1).mean()
+                loss = loss + cfg.smooth_penalty * TRADING_DAYS * change
+            opt.zero_grad(); loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step(); tr_scores.append(sc.item())
         model.eval()
