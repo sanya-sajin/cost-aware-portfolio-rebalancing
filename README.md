@@ -2,9 +2,30 @@
 
 **What to hold or how to trade?** This project separates the value of a *learned allocation* (which weights to target) from the value of a *learned rebalancing rule* (how far to trade toward the target each day) when every trade costs money.
 
-We allocate across the 10 Fama-French industry portfolios (1990–2025, daily) and train neural networks **end to end on net-of-cost portfolio performance**: the gradient of the objective flows through a differentiable simulation of drift, trading and costs. Every learned component is compared against strong, tuned classical baselines on a test period (2020–2025) that no model or hyperparameter choice ever sees.
-
 [![tests](https://github.com/sanya-sajin/cost-aware-portfolio-rebalancing/actions/workflows/tests.yml/badge.svg)](https://github.com/sanya-sajin/cost-aware-portfolio-rebalancing/actions/workflows/tests.yml)
+
+## Why this matters, and who it helps
+
+Anyone who holds more than one asset faces two decisions: what mix to hold, and how often to trade back to it as prices drift. Machine-learning work on portfolios almost always studies only the first, and usually ignores trading costs. Yet a model that looks good before costs can lose money once its trades are paid for, and a well-chosen trading rule can rescue a noisy model.
+
+This project answers both questions honestly: neural networks are trained **end to end on net-of-cost performance** (the gradient flows through a differentiable simulation of drift, trading and costs), and every learned component is compared against strong, tuned classical baselines on data that no model or hyperparameter choice ever saw.
+
+The same evaluation protocol is packaged as a command-line tool, so the answer is not limited to our dataset:
+
+- **An investor with a fixed mix** (60/40, a three-fund portfolio) can ask *how often should I rebalance, and what does it cost me?*
+- **A student or quant with an allocation method** can ask *does it really beat 1/N after costs, or did it get lucky on one period?*
+- **Anyone holding a portfolio today** can ask *what should I trade now, and is it worth the cost?*
+
+## Try it in one minute
+
+```bash
+git clone https://github.com/sanya-sajin/cost-aware-portfolio-rebalancing.git
+cd cost-aware-portfolio-rebalancing
+pip install -e ".[dev]"     # Python 3.10+
+make demo                   # offline, about 30 s
+```
+
+`make demo` uses the example file of US stocks and T-bills in [`examples/`](examples/). It first prints today's trades for a 60/40 portfolio that has drifted to 72/28, then writes `report/report.md`: which rebalancing rule kept the mix in range with the fewest trades, and whether any other allocation beat it after costs on 2020–2025. `make test` runs the unit tests (no internet needed).
 
 <!-- RESULTS:START -->
 ## Key results
@@ -21,8 +42,8 @@ Test period 2020–2025, net of 10 bps costs. Every model, threshold and stoppin
 
 1. **Nothing beats 1/N on test.** No strategy's Sharpe advantage over 1/N has a 95% bootstrap interval above zero, and several are significantly worse.
 2. **Validation winners can be regime bets.** Minimum variance and the MinVar-tilt MLP were best on 2015–2019 (Sharpe 0.78–0.82) but held about 2% tech and 0% durables during the 2020–2025 rally led by those two industries.
-3. **Charging costs during training regularises.** The free-form MLP trained at 50 bps matches or beats every other training cost at every evaluation cost, including zero ([Figure 8](figures/fig8_heatmaps.png)).
-4. **How to trade matters most for noisy targets.** Trading 2% of the gap per day lifts TwoStage from 0.22 to 0.52 and cuts turnover from 11.5 to 4.8 per year. For stable targets every rule is within 0.02.
+3. **Charging costs during training regularises, on validation.** The free-form MLP trained at 50 bps matches or beats every other training cost at every evaluation cost, including zero ([Figure 8](figures/fig8_heatmaps.png)). The effect did not carry over to the 21-year walk-forward, where the model trained at 50 bps did slightly worse than the one trained at 10 bps (Sharpe 0.51 vs 0.55).
+4. **How to trade matters most for noisy targets.** Trading 2% of the gap per day lifts TwoStage from 0.22 to 0.52 and cuts turnover from 11.5 to 4.8 per year. For stable targets every rule is within 0.02. The walk-forward (finding 11) confirms the direction but shows the 2020–2025 gain was unusually large.
 5. **The learned gate is state-dependent** (correlation +0.73 with market volatility): it barely trades in calm markets and trades fully in crises. It still does not beat a tuned constant fraction.
 6. **Over 21 years (walk-forward, 2005–2025) the picture is a tie.** Retrained yearly, MinVar matches 1/N on Sharpe (0.56 vs 0.55) with 4 points less volatility and a much smaller worst drawdown (−37% vs −53%). Picking each year's model from the previous five years (0.53) does worse than simply holding 1/N, MinVar or a 50/50 blend ([Figure 10](figures/fig10_walkforward.png)).
 7. **Why cost-aware training helped on validation:** a smoothness penalty at the true cost reproduces it exactly, and the network ends up outputting a static allocation. That allocation suited 2015–2019 but not later years.
@@ -30,6 +51,9 @@ Test period 2020–2025, net of 10 bps costs. Every model, threshold and stoppin
 9. **The lesson generalises beyond our dataset.** We reran the protocol with the new `rebalance evaluate` tool on 49 industries, on weekly data, and on the original 10 industries. The tool reproduces the paper's 1/N Sharpe of 0.60. On every universe, the strategy that looked best on 2012–2019 did not beat 1/N traded monthly on 2020–2025: the differences were −0.12, 0.00 and −0.25, and every interval includes zero ([details](results/generalization/)).
 10. **For a fixed mix, how often you rebalance is a question about risk, not return.** For 60/40 stocks/T-bills, every trading rule had a test Sharpe between 0.61 and 0.64. A 10% drift band traded 1.2 times a year (monthly trades 12) and kept the mix in range. Never rebalancing drifted 30 points away and raised volatility from 12.7% to 13.6%.
 
+11. **Over 21 years, partial trading still helps the noisy target, and more so as costs rise.** We re-tuned every trading rule each year on the previous five years and tested it on the next, 2005–2025 ([Figure 11](figures/fig11_walkforward_rules.png), [table](results/walkforward_rules/summary.md)). For TwoStage, trading 2% of the gap a day beat trading fully each month by +0.06 Sharpe at 10 bps (95% CI −0.06 to +0.18), +0.11 at 25 bps and +0.16 at 50 bps (CI +0.04 to +0.29), while cutting turnover from 9.1 to 4–5.5 a year. Trading fully every day or with a no-trade band was worse than monthly (−0.11 and −0.10 at 10 bps). For the stable targets (1/N, MinVar, MLP-free) every rule other than buy and hold stayed within 0.04 of monthly at every cost. So the main study's +0.30 at 10 bps was the right sign but an unusually favourable window.
+
+<p align="center"><img src="figures/fig11_walkforward_rules.png" width="90%"></p>
 <p align="center"><img src="figures/fig5_test_wealth.png" width="85%"></p>
 <p align="center"><img src="figures/replay_mlp_gate.gif" width="85%"><br><em><code>rebalance replay --target mlp --rule gate</code></em></p>
 
@@ -40,6 +64,8 @@ All figures are in [`figures/`](figures/). The full reasoning, step by step, is 
 
 ## Contents
 
+- [Why this matters, and who it helps](#why-this-matters-and-who-it-helps)
+- [Try it in one minute](#try-it-in-one-minute)
 - [Research question](#research-question)
 - [Quick start](#quick-start)
 - [Using the tool](#using-the-tool)
@@ -85,7 +111,8 @@ cd cost-aware-portfolio-rebalancing
 python -m venv .venv && source .venv/bin/activate      # Python 3.10+
 pip install -e ".[dev]"
 
-make test        # unit tests, about 5 s, no internet needed
+make demo        # offline demo of the tool on the example 60/40 file, about 30 s
+make test        # unit tests, about 15 s, no internet needed
 make smoke       # whole pipeline on synthetic data, about 1 min
 make reproduce   # every experiment, table and figure in the paper
 ```
@@ -182,6 +209,7 @@ The MLP is trained on mini-batches of one-year chunks with AdamW, gradient clipp
 | `search` | 40-configuration random search of MLP size, learning rate, weight decay, dropout, chunk length and feature set, scored on validation | `results/search.csv`, `results/best_config.json` |
 | `variations` | Cost (0–50 bps, plus a train-cost × evaluation-cost grid), lookback (5–252 days), risk penalty (0–20), architecture, and a cost × risk-penalty grid; 5 seeds each | `results/variations.csv` |
 | `walkforward` (`scripts/run_walkforward.py`) | Retrain every candidate yearly 2005–2025, select on the previous five years, test on the next | `results/walkforward_*.csv` |
+| `walkforward rules` (`scripts/run_walkforward_rules.py`) | For every year 2005–2025, tune the band threshold and constant fraction for 1/N, MinVar, TwoStage and the MLP (retrained yearly, 3 seeds) on the previous five years, test on the next, and stitch the years into one continuous backtest at 10, 25 and 50 bps | `results/walkforward_rules/`, Figure 11 |
 | `mechanism` (`scripts/run_mechanism.py`) | Smoothness penalty and post-hoc smoothing vs. training at a high cost | `results/mechanism.csv` |
 | `robustness` (`scripts/run_robustness.py`) | Test results per seed and per calendar year | `results/test_by_*.csv` |
 | `generalization` (`scripts/run_generalization.py`) | The `evaluate` protocol on 10 and 49 industries (daily), 10 industries (weekly) and stocks/T-bills 60/40, all tested on 2020–2025 | `results/generalization/` |
@@ -229,7 +257,9 @@ notebooks/         00_original_soumya.ipynb, the project's starting point
 ## Limitations
 
 - Proportional costs only. There is no market impact, and industry portfolios are not directly tradable (ETFs would track them with some error).
-- The main study uses one asset universe and one test period, though 2020–2025 does contain a crash, a fast recovery and a rate-shock bear market. The generalisation runs add three more universes but share the same test years.
+- The main study uses one asset universe and one test period, though 2020–2025 does contain a crash, a fast recovery and a rate-shock bear market. The two walk-forward studies test the targets and the trading rules on 21 separate years, and the generalisation runs add three more universes, but those share the 2020–2025 test years.
+- In the trading-rule walk-forward the tuned fraction was usually 2%, the smallest value in the grid. An even slower rule might do better; we kept the main study's grid so the two are comparable.
+- The learned gate is not in the walk-forward: retraining it for every year and cost is the slowest part of the pipeline, and it never beat a tuned constant fraction in the main study.
 - `evaluate` does not model taxes, minimum trade sizes, or costs that grow with trade size. These often matter more to individual investors than a proportional cost does.
 - The gate is trained on the allocation model's in-sample targets, which are smoother than its out-of-sample ones.
 

@@ -282,6 +282,54 @@ def fig_walkforward(res, out):
     fig.tight_layout(); save(fig, out, "fig10_walkforward")
 
 
+def fig_walkforward_rules(res, out, cost=10.0):
+    """Figure 11: does the trading rule matter across 21 walk-forward years?
+
+    Buy and hold is left out: in a continuous walk-forward it is just the
+    first year's target left to drift for the whole period."""
+    p = res / "walkforward_rules" / "summary.csv"
+    if not p.exists():
+        return
+    allc = pd.read_csv(p)
+    allc = allc[allc.rule != "monthly"]
+    s = allc[allc.cost_bps == cost]
+    years = pd.read_csv(res / "walkforward_rules" / "by_year.csv").year
+    targets = [t for t in TARGET_COLORS if t in set(s.target)]
+    rules = ["fraction", "band", "daily"]
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.6))
+    ax = axes[0]
+    off = np.linspace(-0.22, 0.22, len(rules))
+    for i, t in enumerate(targets):
+        for j, r in enumerate(rules):
+            row = s[(s.target == t) & (s.rule == r)].iloc[0]
+            yy = i + off[j]
+            ax.plot([row.lo_vs_monthly, row.hi_vs_monthly], [yy, yy], color=RULE_COLORS[r], lw=1.4)
+            ax.plot(row.dsharpe_vs_monthly, yy, "o", ms=6, color=RULE_COLORS[r], mec="white", mew=1,
+                    label=RULE_LABEL[r] if i == 0 else None)
+    ax.axvline(0, color=TEXT2, lw=0.8)
+    ax.set_yticks(range(len(targets))); ax.set_yticklabels(targets); ax.invert_yaxis()
+    ax.set_xlabel("Sharpe gain over trading fully each month (95% CI)")
+    ax.set_title(f"A. Each rule vs monthly, {years.min()}-{years.max()}, {cost:g} bps", loc="left")
+    fig.legend(*ax.get_legend_handles_labels(), loc="lower left", ncol=3, fontsize=8, frameon=False,
+               bbox_to_anchor=(0.04, 0))
+    ax = axes[1]
+    costs = sorted(allc.cost_bps.unique())
+    off = np.linspace(-0.12, 0.12, len(targets)) * (costs[-1] - costs[0]) / 4
+    for k, t in enumerate(targets):
+        g = allc[(allc.target == t) & (allc.rule == "fraction")].sort_values("cost_bps")
+        x = g.cost_bps + off[k]
+        ax.errorbar(x, g.dsharpe_vs_monthly, yerr=[g.dsharpe_vs_monthly - g.lo_vs_monthly,
+                    g.hi_vs_monthly - g.dsharpe_vs_monthly], fmt="o-", ms=5, lw=1.4, capsize=0,
+                    color=TARGET_COLORS[t], label=t)
+    ax.axhline(0, color=TEXT2, lw=0.8)
+    ax.set_xticks(costs); ax.set_xticklabels([f"{c:g}" for c in costs])
+    ax.set_xlabel("Trading cost (bps)")
+    ax.set_ylabel("Sharpe gain of partial trading (95% CI)")
+    ax.set_title("B. Partial trading pays more as costs rise", loc="left")
+    ax.legend(loc="upper left", fontsize=7)
+    fig.tight_layout(rect=(0, 0.07, 1, 1)); save(fig, out, "fig11_walkforward_rules")
+
+
 def fig_method(out):
     fig, ax = plt.subplots(figsize=(7.5, 1.9)); ax.axis("off")
     boxes = [("Past returns\n(through day t-1)", 0.02), ("Features\n(momentum, volatility,\ncorrelation, market)", 0.21),
@@ -326,6 +374,7 @@ def main():
     fig_weights(res, out, covid)
     if a.source == "french":
         fig_walkforward(res, out)
+    fig_walkforward_rules(res, out)
 
 
 if __name__ == "__main__":
