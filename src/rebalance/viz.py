@@ -83,3 +83,68 @@ def replay_gif(res, ref, path: Path, title: str = "", step: int = 5) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     anim.save(path, writer=PillowWriter(fps=20))
     plt.close(fig)
+
+
+# ------------------------------------------------------------------ evaluate report
+REPORT_TARGETS = ["Yours", "1/N", "MinVar", "Blend", "MLP"]
+
+
+def plot_report(res, out_dir) -> dict:
+    """Three figures for ``rebalance evaluate``: test wealth of the recommended,
+    reference and best-in-hindsight strategies; test Sharpe against trading
+    cost; and the turnover / Sharpe trade-off of every strategy."""
+    style()
+    out = Path(out_dir)
+    t = res.table
+    tcol = {k: SERIES[i] for i, k in enumerate(REPORT_TARGETS)}
+    figs = {}
+
+    # 1. wealth
+    show = list(dict.fromkeys([res.recommended, res.reference, t.index[0]]))
+    fig, ax = plt.subplots(figsize=(7, 3.2))
+    for i, s in enumerate(show):
+        role = [lab for lab, k in (("chosen", res.recommended), ("reference", res.reference),
+                                   ("best in hindsight", t.index[0])) if k == s]
+        w = (1 + res.nets[s]).cumprod()
+        ax.plot(w.index, w, color=SERIES[i], label=f"{s} ({', '.join(role)})")
+    ax.set_ylabel("Growth of $1 (net of costs)")
+    ax.set_title("Test period")
+    ax.legend(loc="upper left")
+    fig.savefig(out / "wealth.png"); plt.close(fig)
+    figs["Wealth on the test period"] = "wealth.png"
+
+    # 2. cost curve: the best rule of each target (by selection Sharpe) plus never
+    fig, ax = plt.subplots(figsize=(7, 3.2))
+    for tname in [k for k in REPORT_TARGETS if (t.target == k).any()]:
+        sub = res.selection.loc[t.index[t.target == tname]]
+        best = sub["sharpe"].idxmax()
+        y = res.cost_curve.loc[best]
+        ax.plot(y.index.astype(float), y.values, color=tcol[tname], marker="o", ms=4,
+                label=best)
+    ax.axvline(res.cfg.cost_bps, color=TEXT2, lw=0.8, ls="--")
+    ax.text(res.cfg.cost_bps, ax.get_ylim()[1], " your cost", color=TEXT2, va="top", fontsize=8)
+    ax.set_xscale("symlog", linthresh=5)
+    ax.set_xlabel("Cost per dollar traded (bps)")
+    ax.set_ylabel("Test Sharpe")
+    ax.set_title("How much trading costs matter (best rule per target)")
+    ax.legend(loc="lower left")
+    fig.savefig(out / "cost_curve.png"); plt.close(fig)
+    figs["Sharpe against trading cost"] = "cost_curve.png"
+
+    # 3. turnover vs Sharpe
+    fig, ax = plt.subplots(figsize=(7, 3.4))
+    for tname in [k for k in REPORT_TARGETS if (t.target == k).any()]:
+        sub = t[t.target == tname]
+        ax.scatter(sub.ann_turnover.clip(lower=1e-3), sub.sharpe, s=28, color=tcol[tname],
+                   edgecolor="white", linewidth=0.8, label=tname, zorder=3)
+    for s in show:
+        ax.annotate(s, (max(t.loc[s, "ann_turnover"], 1e-3), t.loc[s, "sharpe"]),
+                    textcoords="offset points", xytext=(5, 4), fontsize=7, color=TEXT2)
+    ax.set_xscale("log")
+    ax.set_xlabel("Annual turnover (log scale)")
+    ax.set_ylabel("Test Sharpe")
+    ax.set_title("More trading is not more return")
+    ax.legend(loc="best", ncol=len(sub.target.unique()) and 1)
+    fig.savefig(out / "turnover_vs_sharpe.png"); plt.close(fig)
+    figs["Turnover against Sharpe"] = "turnover_vs_sharpe.png"
+    return figs
