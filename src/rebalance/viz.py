@@ -122,8 +122,9 @@ def plot_report(res, out_dir) -> dict:
         ax.plot(y.index.astype(float), y.values, color=tcol[tname], marker="o", ms=4,
                 label=best)
     ax.axvline(res.cfg.cost_bps, color=TEXT2, lw=0.8, ls="--")
-    ax.text(res.cfg.cost_bps, ax.get_ylim()[1], " your cost", color=TEXT2, va="top", fontsize=8)
+    ax.text(res.cfg.cost_bps, ax.get_ylim()[0], " your cost", color=TEXT2, va="bottom", fontsize=8)
     ax.set_xscale("symlog", linthresh=5)
+    ax.set_xlim(0, max(res.cost_curve.columns) * 1.1)
     ax.set_xlabel("Cost per dollar traded (bps)")
     ax.set_ylabel("Test Sharpe")
     ax.set_title("How much trading costs matter (best rule per target)")
@@ -141,10 +142,10 @@ def plot_report(res, out_dir) -> dict:
         ax.annotate(s, (max(t.loc[s, "ann_turnover"], 1e-3), t.loc[s, "sharpe"]),
                     textcoords="offset points", xytext=(5, 4), fontsize=7, color=TEXT2)
     ax.set_xscale("log")
-    ax.set_xlabel("Annual turnover (log scale)")
+    ax.set_xlabel("Annual turnover (log scale; never-trading strategies at the left edge)")
     ax.set_ylabel("Test Sharpe")
-    ax.set_title("More trading is not more return")
-    ax.legend(loc="best", ncol=len(sub.target.unique()) and 1)
+    ax.set_title("Turnover and test Sharpe of every strategy")
+    ax.legend(loc="best")
     fig.savefig(out / "turnover_vs_sharpe.png"); plt.close(fig)
     figs["Turnover against Sharpe"] = "turnover_vs_sharpe.png"
     return figs
