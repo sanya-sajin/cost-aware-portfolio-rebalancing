@@ -29,6 +29,7 @@ reproduce:          ## every experiment, table and figure in the paper (~1-2 h o
 	$(PY) scripts/run_experiments.py --stage all
 	$(PY) scripts/run_walkforward.py
 	$(PY) scripts/run_walkforward_rules.py
+	$(PY) scripts/run_walkforward_rules.py --fraction-grid 0.005 0.01 0.02 0.05 0.1 0.2 0.3 0.5 0.75 --out-name walkforward_rules_finegrid
 	$(PY) scripts/run_mechanism.py
 	$(PY) scripts/run_robustness.py
 	$(PY) scripts/run_generalization.py

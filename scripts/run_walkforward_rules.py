@@ -56,6 +56,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from rebalance import backtest as bt  # noqa: E402
 from rebalance.features import FeatureConfig  # noqa: E402
 from rebalance.metrics import sharpe_diff_ci, summarize  # noqa: E402
+from rebalance import pipeline  # noqa: E402
 from rebalance.pipeline import (Data, baseline_targets, fit_policy, load_data,  # noqa: E402
                                 policy_targets, prepare, tune_on_val)
 from rebalance.train import PolicyConfig  # noqa: E402
@@ -130,12 +131,14 @@ def make_rule(name: str, by_year: dict | None) -> bt.Rule:
 
 def run(a: argparse.Namespace) -> Path:
     global _DATA, _ARGS
+    if a.fraction_grid:
+        pipeline.FRACTION_GRID[:] = sorted(a.fraction_grid)   # read by tune_on_val in every worker
     _DATA = load_data(a.source)
     first = _DATA.returns.index[0] + pd.Timedelta(days=int(a.warmup * 365 / 252) + 30)
     a.train_start = max(first, pd.Timestamp("1990-01-01"))
     _ARGS = a
     years = list(range(a.start, a.end + 1))
-    out = ROOT / ("results" if a.source == "french" else "results_synthetic") / "walkforward_rules"
+    out = ROOT / ("results" if a.source == "french" else "results_synthetic") / a.out_name
     out.mkdir(parents=True, exist_ok=True)
 
     if a.workers > 1:
@@ -239,6 +242,9 @@ def main(argv=None):
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--n-boot", type=int, default=2000)
+    ap.add_argument("--fraction-grid", type=float, nargs="+", default=None,
+                    help="constant fractions to tune over (default: the main study's grid)")
+    ap.add_argument("--out-name", default="walkforward_rules", help="output folder under results/")
     ap.add_argument("--warmup", type=int, default=300, help="days of history needed before training")
     a = ap.parse_args(argv)
     if a.source == "synthetic":
