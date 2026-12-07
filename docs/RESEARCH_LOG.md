@@ -309,3 +309,65 @@ exponential moving average. 5 seeds, 10 bps evaluation
   underperformance is concentrated in 2021 and 2023-2025, and it beat 1/N
   in 2022, the bear market. Over the 21-year walk-forward MinVar beats 1/N in
   9 years, with its largest losses in 2023 and 2024.
+
+## 2026-12-07 - From a class experiment to a tool: bring your own data
+
+**Why.** Everything so far answers our question for one dataset. The
+question itself ("what to hold, how often to trade back to it, and is the
+best-looking choice better than a simple one?") is one every portfolio
+faces. Three kinds of user would ask it:
+
+1. An investor with a fixed mix (60/40, a three-fund portfolio) asking how
+   often to rebalance.
+2. A student or quant asking whether an allocation method beats 1/N after
+   costs or just got lucky.
+3. Anyone asking what to trade today and whether it is worth the cost.
+
+**What we built.** `rebalance evaluate --returns file.csv` runs our
+protocol on any CSV of prices or returns (daily, weekly or monthly). It
+builds causal targets, applies every trading rule, and tunes and selects
+on the earlier years only. It then scores the later years once, with
+bootstrap intervals against a reference and a cost grid. `recommend`
+accepts the same files plus holdings in weights or dollars.
+
+**A design decision we had to rethink.** The first version ranked every
+strategy by Sharpe. On a 60/40 stocks/T-bills mix this said nothing: every
+rule scored 0.61–0.64. That is expected, because with a risk-free asset
+every static mix has the same Sharpe. What rebalancing a fixed mix buys is
+staying at the risk you chose. For fixed weights, the report therefore
+recommends the rule with the fewest trades whose drift (sum of |held −
+target|) stays under a tolerance on 95% of selection days. We first used
+the *maximum* drift, but a single crash day then ruled out every rule
+except daily trading. A band set at the tolerance is the natural
+candidate, so it is always included.
+
+**Generalisation results** (`scripts/run_generalization.py`, test
+2020–2025, 10 bps; when the MLP is trained, every strategy is selected on
+2012–2019):
+
+| Universe | Chosen on selection | Test Sharpe vs 1/N monthly | Difference [95% CI] | Best in hindsight |
+| --- | --- | --- | --- | --- |
+| 10 industries, daily | Blend, monthly | 0.48 vs 0.60 | −0.12 [−0.29, +0.02] | 1/N annual, 0.65 |
+| 49 industries, daily | MLP, band 0.15 | 0.56 vs 0.56 | +0.00 [−0.22, +0.24] | 1/N annual, 0.58 |
+| 10 industries, weekly | MinVar, monthly | 0.50 vs 0.75 | −0.25 [−0.62, +0.06] | 1/N annual, 0.80 |
+| Stocks/T-bills 60/40 | Blend, band 0.3 | 0.62 vs 0.62 (yours) | −0.00 [−0.14, +0.12] | MinVar monthly, 0.99 |
+
+- **Consistency check passed.** Through the generic tool, 1/N monthly on
+  10 industries has test Sharpe 0.602, the same as in the main pipeline.
+- **The main finding holds on every universe.** Selection picked a
+  different strategy each time (a blend, the MLP, MinVar). None beat 1/N
+  traded monthly on new data. The learned MLP had the highest selection
+  Sharpe on 49 industries (1.17) and only tied on test.
+- **Less trading was best in hindsight on all three equity universes.**
+  1/N rebalanced annually beat monthly by 0.02–0.05, but the two were equal
+  on the selection period. So this is most likely a 2020–2025 effect (the
+  winning industries kept winning, and rebalancing sells winners), not a
+  rule we could have known in advance.
+- **More assets make frequent trading costlier.** For 1/N, daily
+  rebalancing stops beating never trading above 33 bps with 10 industries,
+  but above 15 bps with 49.
+- **60/40:** a 10% drift band traded 1.2 times a year and kept 95% of days
+  within tolerance. Never rebalancing drifted up to 30 points. Minimum
+  variance (mostly T-bills, de-risking when volatility rises) had the best
+  test Sharpe, 0.99. This matches the volatility-management literature, but
+  it had the *worst* selection Sharpe (0.36) and its interval includes 0.
