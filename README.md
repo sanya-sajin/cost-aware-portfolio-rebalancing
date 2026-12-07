@@ -27,6 +27,8 @@ Test period 2020–2025, net of 10 bps costs. Every model, threshold and stoppin
 6. **Over 21 years (walk-forward, 2005–2025) the picture is a tie.** Retrained yearly, MinVar matches 1/N on Sharpe (0.56 vs 0.55) with 4 points less volatility and a much smaller worst drawdown (−37% vs −53%). Picking each year's model from the previous five years (0.53) does worse than simply holding 1/N, MinVar or a 50/50 blend ([Figure 10](figures/fig10_walkforward.png)).
 7. **Why cost-aware training helped on validation:** a smoothness penalty at the true cost reproduces it exactly, and the network ends up outputting a static allocation. That allocation suited 2015–2019 but not later years.
 8. **Architecture hardly matters once there is structure.** Linear, MLP and LSTM tilt models differ by under 0.001 in validation score. Without a prior, the linear policy trades 27× a year.
+9. **The lesson generalises beyond our dataset.** We reran the protocol with the new `rebalance evaluate` tool on 49 industries, on weekly data, and on the original 10 industries. The tool reproduces the paper's 1/N Sharpe of 0.60. On every universe, the strategy that looked best on 2012–2019 did not beat 1/N traded monthly on 2020–2025: the differences were −0.12, 0.00 and −0.25, and every interval includes zero ([details](results/generalization/)).
+10. **For a fixed mix, how often you rebalance is a question about risk, not return.** For 60/40 stocks/T-bills, every trading rule had a test Sharpe between 0.61 and 0.64. A 10% drift band traded 1.2 times a year (monthly trades 12) and kept the mix in range. Never rebalancing drifted 30 points away and raised volatility from 12.7% to 13.6%.
 
 <p align="center"><img src="figures/fig5_test_wealth.png" width="85%"></p>
 <p align="center"><img src="figures/replay_mlp_gate.gif" width="85%"><br><em><code>rebalance replay --target mlp --rule gate</code></em></p>
@@ -41,6 +43,7 @@ All figures are in [`figures/`](figures/). The full reasoning, step by step, is 
 - [Research question](#research-question)
 - [Quick start](#quick-start)
 - [Using the tool](#using-the-tool)
+- [Use it on your own portfolio](#use-it-on-your-own-portfolio)
 - [Method](#method)
 - [Experiments](#experiments)
 - [Repository layout](#repository-layout)
@@ -110,6 +113,35 @@ rebalance replay --target minvar --rule fraction:0.2 --cost-bps 25
 rebalance replay --target ew --rule band:0.10
 ```
 
+## Use it on your own portfolio
+
+The research question applies to any portfolio, so the evaluation protocol is also a tool. Give it a CSV of prices or returns for any assets (ETFs, funds, stocks, asset classes), at daily, weekly or monthly frequency:
+
+```bash
+rebalance evaluate --returns my_prices.csv --weights VTI=0.6,BND=0.4 --cost-bps 5
+rebalance evaluate --returns my_prices.csv --learn      # also retrain the paper's MLP on your data
+```
+
+| Who | Question | What the report gives |
+| --- | --- | --- |
+| An investor with a fixed mix (60/40, a three-fund portfolio) | How often should I rebalance? | For each rule (never, monthly, quarterly, annual, drift band, partial), the trades per year, the cost, and how far the portfolio drifts. It recommends the rule with the fewest trades that keeps drift within `--max-drift`. |
+| A student or quant with an allocation method | Does it beat 1/N after costs, or did it get lucky? | Every target (your weights, 1/N, minimum variance, a blend, optionally the MLP) under every rule. Choices are made on the earlier years and scored once on the later years, with a bootstrap 95% interval against a reference and the break-even cost of each rule. |
+| Anyone holding a portfolio today | What should I trade now, and is it worth it? | `rebalance recommend --returns ... --holdings ...` prints today's target, the drift, and the trades, or "no trade needed" when the portfolio is inside the band. |
+
+The output folder contains `report.md` (a plain-language answer and full tables), CSVs and three figures: test wealth, Sharpe against cost, and turnover against Sharpe. See [`examples/README.md`](examples/README.md) for the file format and how to export prices from Yahoo Finance or a broker. Example reports for four universes are in [`results/generalization/`](results/generalization/). For instance, [stocks/T-bills 60/40](results/generalization/stocks_tbills/report.md):
+
+```bash
+rebalance evaluate --returns examples/stocks_tbills_daily.csv --rf-column TBills --rf-is-asset \
+    --weights US_Stocks=0.6,TBills=0.4 --test-start 2020-01-01
+```
+
+```
+- How often to rebalance your mix: Yours | band 0.1. It was the rule with the fewest trades that kept
+  total drift under 10% on 95% of selection-period days (0.8 trades a year).
+- On the test period it traded 1.2 times a year, cost 0.01% a year in trading, and drifted 4.4% on average ...
+- Never rebalancing would have drifted up to 30% away on the test period (volatility 13.6% instead of 12.7%).
+```
+
 ## Method
 
 **Data.** Daily value-weighted returns of the 10 Fama-French industry portfolios and the daily Fama-French factors (for the risk-free rate and market features). Splits are fixed in advance: **train** 1990–2014, **validation** 2015–2019 (all tuning and model selection), **test** 2020–2025 (evaluated once).
@@ -152,6 +184,7 @@ The MLP is trained on mini-batches of one-year chunks with AdamW, gradient clipp
 | `walkforward` (`scripts/run_walkforward.py`) | Retrain every candidate yearly 2005–2025, select on the previous five years, test on the next | `results/walkforward_*.csv` |
 | `mechanism` (`scripts/run_mechanism.py`) | Smoothness penalty and post-hoc smoothing vs. training at a high cost | `results/mechanism.csv` |
 | `robustness` (`scripts/run_robustness.py`) | Test results per seed and per calendar year | `results/test_by_*.csv` |
+| `generalization` (`scripts/run_generalization.py`) | The `evaluate` protocol on 10 and 49 industries (daily), 10 industries (weekly) and stocks/T-bills 60/40, all tested on 2020–2025 | `results/generalization/` |
 | `final` | The 5 × 6 grid at 5 cost levels with gates trained per target and cost; bootstrap intervals; saves trained models | `results/final_grid.csv`, `models/` |
 
 ```bash
@@ -174,9 +207,11 @@ src/rebalance/
   metrics.py       performance statistics and stationary-bootstrap Sharpe tests
   pipeline.py      glue: splits, preparation, evaluation of every rule
   experiments.py   cached, parallel experiment runner
-  viz.py           plot style and animated replay
-  cli.py           `rebalance recommend` and `rebalance replay`
-scripts/           run_experiments.py, make_figures.py
+  evaluate.py      the evaluation protocol on any user-supplied universe, and its report
+  viz.py           plot style, animated replay, report figures
+  cli.py           `rebalance recommend`, `replay` and `evaluate`
+scripts/           experiments, walk-forward, mechanism, robustness, generalisation, figures, examples
+examples/          example price files and holdings (see examples/README.md)
 tests/             unit tests: parser, no look-ahead, backtester vs notebook, objective vs backtester, metrics
 models/            trained MLP ensemble and gates
 results/           experiment outputs (CSV/JSON)
@@ -194,7 +229,8 @@ notebooks/         00_original_soumya.ipynb, the project's starting point
 ## Limitations
 
 - Proportional costs only. There is no market impact, and industry portfolios are not directly tradable (ETFs would track them with some error).
-- One asset universe and one test period, though 2020–2025 does contain a crash, a fast recovery and a rate-shock bear market.
+- The main study uses one asset universe and one test period, though 2020–2025 does contain a crash, a fast recovery and a rate-shock bear market. The generalisation runs add three more universes but share the same test years.
+- `evaluate` does not model taxes, minimum trade sizes, or costs that grow with trade size. These often matter more to individual investors than a proportional cost does.
 - The gate is trained on the allocation model's in-sample targets, which are smoother than its out-of-sample ones.
 
 ## Authors, course context and AI use

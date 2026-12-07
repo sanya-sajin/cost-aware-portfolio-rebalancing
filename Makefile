@@ -1,7 +1,7 @@
 # One-command reproduction. See README.md for details.
 PY ?= python
 
-.PHONY: install test smoke reproduce figures replay clean
+.PHONY: install test smoke reproduce figures replay example clean
 
 install:            ## install the package and dev tools
 	$(PY) -m pip install -e ".[dev]"
@@ -18,6 +18,7 @@ reproduce:          ## every experiment, table and figure in the paper (~1-2 h o
 	$(PY) scripts/run_walkforward.py
 	$(PY) scripts/run_mechanism.py
 	$(PY) scripts/run_robustness.py
+	$(PY) scripts/run_generalization.py
 	$(PY) scripts/make_figures.py
 	$(PY) scripts/make_tables.py
 
@@ -28,6 +29,10 @@ figures:            ## rebuild figures and tables from saved results
 
 replay:             ## animated replay of the learned strategy over the test period
 	rebalance replay --target mlp --rule gate --start 2020-01-01 --gif figures/replay_mlp_gate.gif
+
+example:            ## evaluate the 60/40 stocks/T-bills example and write report/
+	rebalance evaluate --returns examples/stocks_tbills_daily.csv --rf-column TBills --rf-is-asset \
+	    --weights US_Stocks=0.6,TBills=0.4 --test-start 2020-01-01 --out report
 
 clean:
 	rm -rf results_synthetic .pytest_cache
