@@ -237,7 +237,7 @@ notebooks/         00_original_soumya.ipynb, the project's starting point
 
 **Sanya Sajin** and **Soumya Mehta**. This started as our final project for DS340 (machine learning), Fall 2026. Soumya wrote the original notebook (`notebooks/00_original_soumya.ipynb`): the data loading, monthly benchmark, first allocation MLP and first rebalancing network. Sanya designed and built the research framework in this repository: the controlled grid, baselines, variations study, statistical testing and tool.
 
-**AI assistance.** The original notebook was written with ChatGPT's help. Code in this repository was written with Claude (Anthropic) as a coding assistant under our direction. Each source file says so in its header, as the course requires. The research design, experimental choices and interpretation of results are ours.
+**AI assistance.** The original notebook was written with ChatGPT as an assistant. Code in this repository was written with Claude (Anthropic) as a coding assistant under our direction. Each source file says so in its header. The research design, experimental choices and interpretation of results are ours.
 
 ## References
 
