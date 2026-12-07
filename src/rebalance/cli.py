@@ -8,6 +8,14 @@
         Replays a strategy day by day, prints its statistics next to the 1/N
         monthly benchmark, and optionally saves an animated GIF.
 
+    rebalance evaluate --returns prices.csv [--weights SPY=0.6,AGG=0.4] [--cost-bps 10]
+        Your own assets: compares allocation targets and trading rules, tunes on
+        the earlier years, tests on the later years, and writes a report.
+
+    rebalance recommend --returns prices.csv --holdings mine.csv --target blend
+        Your own assets: today's target, the drift from it, and the trades to
+        make (or "no trade needed" inside a drift band).
+
 Written with AI assistance (Claude).
 """
 from __future__ import annotations
@@ -88,15 +96,31 @@ def mlp_targets(data, index, extend_one_day=False, model: str = "free") -> pd.Da
     return pd.DataFrame(w, index=index, columns=data.returns.columns)
 
 
+# ------------------------------------------------------------------ holdings
+def read_holdings(path, cols) -> tuple[pd.Series, float | None]:
+    """Holdings CSV with two columns: asset, and either a weight or a dollar
+    value. Returns normalised weights and the total dollar value (None if the
+    file holds weights, i.e. sums to about 1 or 100)."""
+    raw = pd.read_csv(path, index_col=0).iloc[:, 0]
+    unknown = [k for k in raw.index if k not in cols]
+    if unknown:
+        sys.exit(f"Holdings for assets not in the data: {unknown}. Columns are {list(cols)}")
+    h = raw.reindex(cols).fillna(0.0)
+    if (h < 0).any() or h.sum() <= 0:
+        sys.exit("Holdings must be non-negative with a positive total.")
+    total = float(h.sum())
+    value = None if abs(total - 1) < 0.02 or abs(total - 100) < 2 else total
+    return h / total, value
+
+
 # ------------------------------------------------------------------ recommend
 def cmd_recommend(a) -> None:
+    if a.returns:
+        return recommend_own(a)
     data = load_data("french", 10)
     cols = data.returns.columns
     if a.holdings:
-        h = pd.read_csv(a.holdings, index_col=0).iloc[:, 0].reindex(cols).fillna(0.0)
-        if h.sum() <= 0:
-            sys.exit("Holdings file has no positive weights for the 10 industries.")
-        h = h / h.sum()
+        h, _ = read_holdings(a.holdings, cols)
     else:
         h = pd.Series(1 / len(cols), index=cols)
     target = mlp_targets(data, None, extend_one_day=True, model=a.model).iloc[0]
@@ -129,6 +153,87 @@ def cmd_recommend(a) -> None:
     print(f"\nTurnover {turnover:.2%} of portfolio; estimated cost at {a.cost_bps:g} bps: "
           f"${turnover * value * a.cost_bps / 1e4:,.2f} on ${value:,.0f}")
     print("\nResearch prototype for a class project. Not investment advice.")
+
+
+def recommend_own(a) -> None:
+    """Recommendation for a user's own assets: no pretrained network applies,
+    so the target is fixed weights, 1/N, minimum variance or the blend."""
+    from .data import PERIODS, load_csv
+    from .evaluate import parse_weights
+
+    r, _, freq = load_csv(a.returns, kind=a.kind, rf_column=a.rf_column,
+                           rf_is_asset=a.rf_is_asset)
+    cols = r.columns
+    nxt = r.index[-1] + {"daily": pd.offsets.BDay(1), "weekly": pd.offsets.Week(1),
+                         "monthly": pd.offsets.MonthEnd(1)}[freq]
+    window = max(PERIODS[freq], 36) if freq == "monthly" else PERIODS[freq]
+    ext = pd.concat([r, pd.DataFrame(0.0, index=[nxt], columns=cols)])
+    kind = a.target if a.target != "mlp" else ("weights" if a.weights else "blend")
+    if kind == "weights":
+        if not a.weights:
+            sys.exit("--target weights needs --weights, e.g. --weights SPY=0.6,AGG=0.4")
+        target = pd.Series(parse_weights(a.weights, cols))
+    elif kind == "ew":
+        target = pd.Series(1 / len(cols), index=cols)
+    else:
+        mv = min_variance(ext, pd.Index([nxt]), window=window).iloc[0]
+        target = mv if kind == "minvar" else 0.5 * mv + 0.5 / len(cols)
+    if a.holdings:
+        h, value = read_holdings(a.holdings, cols)
+    else:
+        h, value = pd.Series(1 / len(cols), index=cols), None
+    value = value or a.portfolio_value
+    drift = float((target - h).abs().sum())
+    rule = a.rule if a.rule != "gate" else "band:0.10"
+    kind_r, _, val = rule.partition(":")
+    if kind_r == "band":
+        frac = 1.0 if drift > float(val or 0.10) else 0.0
+    elif kind_r == "fraction":
+        frac = float(val or 0.3)
+    else:
+        frac = 1.0
+    new = h + frac * (target - h)
+    trades = new - h
+    table = pd.DataFrame({"current": h, "target": target, "after_trade": new,
+                          "trade": trades, "trade_$": trades * value})
+    fmt = {c: "{:.2%}".format for c in ["current", "target", "after_trade", "trade"]}
+    fmt["trade_$"] = "{:,.0f}".format
+    print(f"\nRecommendation for {nxt.date()} ({kind} target, {rule} rule; "
+          f"{freq} data through {r.index[-1].date()})")
+    print(f"Drift from target: {drift:.1%} of the portfolio (sum of absolute gaps)\n")
+    print(table.to_string(formatters=fmt))
+    if frac == 0:
+        print(f"\nNo trade needed: drift {drift:.1%} is inside your {float(val or .1):.0%} band.")
+    else:
+        turnover = trades.abs().sum()
+        print(f"\nTurnover {turnover:.2%}; estimated cost at {a.cost_bps:g} bps: "
+              f"${turnover * value * a.cost_bps / 1e4:,.2f} on ${value:,.0f}")
+    print("\nResearch tool, not investment advice. Run `rebalance evaluate` on the same file "
+          "to see which target and rule held up on past data.")
+
+
+# ------------------------------------------------------------------ evaluate
+def cmd_evaluate(a) -> None:
+    from .data import load_csv
+    from .evaluate import EvalConfig, evaluate_universe, parse_weights, write_report
+
+    if not a.returns:
+        sys.exit("evaluate needs --returns your_file.csv (see examples/README.md)")
+    r, rf, freq = load_csv(a.returns, kind=a.kind, rf_column=a.rf_column,
+                           rf_is_asset=a.rf_is_asset)
+    print(f"Loaded {r.shape[1]} assets, {len(r)} {freq} returns "
+          f"({r.index[0].date()} to {r.index[-1].date()})")
+    cfg = EvalConfig(cost_bps=a.cost_bps,
+                     weights=parse_weights(a.weights, r.columns) if a.weights else None,
+                     test_start=a.test_start, learn=a.learn, seeds=a.seeds,
+                     reference=a.reference, n_boot=a.n_boot, max_drift=a.max_drift)
+    res = evaluate_universe(r, rf, freq, cfg)
+    out = Path(a.out)
+    write_report(res, out, title=a.title or f"Rebalancing report: {Path(a.returns).name}")
+    from .evaluate import mix_verdict, verdict
+    lines = (mix_verdict(res) or ([], None))[0] + verdict(res)
+    print("\n" + "\n".join("- " + v.replace("**", "").replace("`", "") for v in lines))
+    print(f"\nFull report: {out / 'report.md'}")
 
 
 # ------------------------------------------------------------------ replay
@@ -189,8 +294,26 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="rebalance", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    def own_data(p):
+        p.add_argument("--returns", help="your own CSV: a date column, then one column per "
+                                         "asset of prices or returns")
+        p.add_argument("--kind", default="auto", choices=["auto", "prices", "returns", "percent"],
+                       help="what the CSV holds (default: guess)")
+        p.add_argument("--rf-column", help="column of the CSV holding the risk-free asset "
+                                           "(used for Sharpe ratios)")
+        p.add_argument("--rf-is-asset", action="store_true",
+                       help="keep the risk-free column as an investable asset too")
+        p.add_argument("--weights", help="fixed target weights, e.g. SPY=0.6,AGG=0.4")
+
     p = sub.add_parser("recommend", help="today's target weights and trades")
-    p.add_argument("--holdings", help="CSV with columns industry,weight (default: equal weight)")
+    p.add_argument("--holdings", help="CSV with columns asset,weight or asset,dollars "
+                                      "(default: equal weight)")
+    own_data(p)
+    p.add_argument("--target", choices=["mlp", "weights", "ew", "minvar", "blend"], default="mlp",
+                   help="with --returns: weights | ew | minvar | blend (default: weights if "
+                        "given, else blend)")
+    p.add_argument("--rule", default="gate",
+                   help="with --returns: band:<drift> (default band:0.10) | fraction:<f> | full")
     p.add_argument("--cost-bps", type=float, default=10.0)
     p.add_argument("--portfolio-value", type=float, default=100_000)
     p.add_argument("--model", choices=["free", "tilt"], default="free",
@@ -208,6 +331,21 @@ def main(argv=None) -> None:
     p.add_argument("--step", type=int, default=5, help="days per animation frame")
     p.add_argument("--model", choices=["free", "tilt"], default="free")
     p.set_defaults(func=cmd_replay)
+    p = sub.add_parser("evaluate", help="compare targets and trading rules on your own data")
+    own_data(p)
+    p.add_argument("--cost-bps", type=float, default=10.0, help="cost per dollar traded")
+    p.add_argument("--test-start", help="first date of the test period (default: last 30%%)")
+    p.add_argument("--reference", help='strategy to compare against, "target:rule" '
+                                       '(default: your weights, or 1/N, rebalanced monthly)')
+    p.add_argument("--max-drift", type=float, default=0.10,
+                   help="with --weights: tolerated sum of |held - target| (0.10 = 65/35 on 60/40)")
+    p.add_argument("--learn", action="store_true",
+                   help="also retrain the paper's MLP on this data (slower)")
+    p.add_argument("--seeds", type=int, default=3)
+    p.add_argument("--n-boot", type=int, default=2000)
+    p.add_argument("--out", default="report", help="folder for report.md, CSVs and figures")
+    p.add_argument("--title")
+    p.set_defaults(func=cmd_evaluate)
     a = ap.parse_args(argv)
     a.func(a)
 
