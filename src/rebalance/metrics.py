@@ -18,22 +18,26 @@ def max_drawdown(net: pd.Series) -> float:
 
 def summarize(net: pd.Series, rf: pd.Series | None = None,
               turnover: pd.Series | None = None, weights: pd.DataFrame | None = None,
-              risk_penalty: float = 5.0) -> dict:
-    """Annualised statistics. Sharpe uses excess returns over ``rf`` if given."""
+              risk_penalty: float = 5.0, periods: int = TRADING_DAYS) -> dict:
+    """Annualised statistics. Sharpe uses excess returns over ``rf`` if given.
+
+    ``periods`` is the number of return observations per year (252 for daily
+    data, 52 for weekly, 12 for monthly)."""
     ex = net - (rf.reindex(net.index).fillna(0) if rf is not None else 0.0)
-    mu, sd = ex.mean() * TRADING_DAYS, ex.std() * np.sqrt(TRADING_DAYS)
+    mu, sd = ex.mean() * periods, ex.std() * np.sqrt(periods)
     out = {
-        "ann_return": float((1 + net).prod() ** (TRADING_DAYS / len(net)) - 1),
+        "ann_return": float((1 + net).prod() ** (periods / len(net)) - 1),
         "ann_excess": float(mu),
         "ann_vol": float(sd),
         "sharpe": float(mu / sd) if sd > 0 else np.nan,
         "max_drawdown": max_drawdown(net),
         # the quantity the networks maximise: annualised mean - penalty * variance
-        "score": float(TRADING_DAYS * (net.mean() - risk_penalty * net.var(ddof=0))),
+        "score": float(periods * (net.mean() - risk_penalty * net.var(ddof=0))),
         "ending_wealth": float((1 + net).prod()),
     }
     if turnover is not None:
-        out["ann_turnover"] = float(turnover.mean() * TRADING_DAYS)
+        out["ann_turnover"] = float(turnover.mean() * periods)
+        out["trades_per_year"] = float((turnover > 1e-9).mean() * periods)
     if weights is not None:
         out["eff_n"] = float((1.0 / (weights ** 2).sum(axis=1)).mean())
     return out
@@ -71,7 +75,7 @@ def bootstrap_index_matrix(n: int, mean_block: float, n_boot: int, seed: int) ->
 
 def sharpe_diff_ci(a: pd.Series, b: pd.Series, rf: pd.Series | None = None,
                    n_boot: int = 2000, mean_block: float = 21.0, seed: int = 0,
-                   alpha: float = 0.05) -> dict:
+                   alpha: float = 0.05, periods: int = TRADING_DAYS) -> dict:
     """Bootstrap CI for Sharpe(a) - Sharpe(b), resampling the same days for both
     so the strong correlation between strategies is preserved."""
     df = pd.concat([a, b], axis=1).dropna()
@@ -80,13 +84,13 @@ def sharpe_diff_ci(a: pd.Series, b: pd.Series, rf: pd.Series | None = None,
 
     def sh(m):
         s = m.std(axis=0, ddof=1)
-        return np.sqrt(TRADING_DAYS) * m.mean(axis=0) / s
+        return np.sqrt(periods) * m.mean(axis=0) / s
 
     point = sh(X)
     I = bootstrap_index_matrix(len(X), mean_block, n_boot, seed)
     B = X[I]                                   # (n_boot, n, 2)
     sd = B.std(axis=1, ddof=1)
-    S = np.sqrt(TRADING_DAYS) * B.mean(axis=1) / sd
+    S = np.sqrt(periods) * B.mean(axis=1) / sd
     diffs = S[:, 0] - S[:, 1]
     lo, hi = np.quantile(diffs, [alpha / 2, 1 - alpha / 2])
     return {"diff": float(point[0] - point[1]), "lo": float(lo), "hi": float(hi),

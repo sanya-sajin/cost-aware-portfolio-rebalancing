@@ -116,3 +116,86 @@ def synthetic_returns(n_assets: int = 10, n_days: int = 3000, seed: int = 0,
                       "HML": 0.003 * rng.standard_normal(n_days), "RF": 0.0001},
                      index=dates)
     return r, f
+
+
+# ------------------------------------------------------------------ your own data
+PERIODS = {"daily": 252, "weekly": 52, "monthly": 12}
+
+
+def infer_frequency(index: pd.DatetimeIndex) -> str:
+    """'daily', 'weekly' or 'monthly' from the median gap between dates."""
+    gap = pd.Series(index).diff().dt.days.median()
+    if gap <= 4:
+        return "daily"
+    if gap <= 10:
+        return "weekly"
+    if gap <= 40:
+        return "monthly"
+    raise ValueError(f"Median gap between rows is {gap:.0f} days; use daily, weekly or monthly data")
+
+
+def load_csv(path, kind: str = "auto", rf_column: str | None = None,
+             rf_is_asset: bool = False, min_rows: int = 120) -> tuple[pd.DataFrame, pd.Series | None, str]:
+    """Load a user-supplied file of asset prices or returns.
+
+    Format: the first column holds dates, every other column is one asset
+    (ticker as the header). This is what Yahoo Finance, most brokers and
+    ``DataFrame.to_csv`` export after putting one adjusted-close series per
+    column.
+
+    kind: "prices" (levels such as adjusted close), "returns" (decimal, 0.01 =
+        1%), "percent" (1.0 = 1%), or "auto" (prices if every value is
+        positive and the median absolute value is above 2, else returns).
+    rf_column: optional column holding the per-period risk-free return (same
+        units as the asset returns); it is removed from the asset list and
+        used for Sharpe ratios. With ``rf_is_asset`` it also stays an asset
+        (e.g. T-bills you can actually hold).
+
+    Rows before every asset has data are dropped, so the universe is the same
+    on every date. Returns (decimal returns, risk-free series or None, frequency).
+    """
+    df = pd.read_csv(path, index_col=0)
+    try:
+        df.index = pd.to_datetime(df.index, format="mixed")
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"First column of {path} must hold dates: {e}") from None
+    df = df.sort_index()
+    df = df[~df.index.duplicated(keep="last")]
+    df = df.apply(pd.to_numeric, errors="coerce")
+    df.columns = [str(c).strip() for c in df.columns]
+    if rf_column is not None and rf_column not in df.columns:
+        raise ValueError(f"Risk-free column {rf_column!r} not found in {list(df.columns)}")
+    n_assets = df.shape[1] - (rf_column is not None and not rf_is_asset)
+    if n_assets < 2:
+        raise ValueError("Need at least two asset columns to rebalance between")
+    vals = pd.Series(df.to_numpy().ravel()).dropna()
+    if kind == "auto":
+        kind = "prices" if (vals > 0).all() and vals.abs().median() > 2 else "returns"
+    if kind == "prices":
+        r = df.pct_change(fill_method=None).iloc[1:]
+    elif kind == "percent":
+        r = df / 100.0
+    elif kind == "returns":
+        r = df
+    else:
+        raise ValueError(f"kind must be auto, prices, returns or percent, not {kind!r}")
+    rf = None
+    if rf_column is not None:   # converted with the same units as the assets
+        rf = r[rf_column] if rf_is_asset else r.pop(rf_column)
+    first = r.apply(lambda c: c.first_valid_index()).max()
+    r = r.loc[first:]
+    dropped_late = r.isna().any(axis=1).sum()
+    r = r.dropna()   # isolated holes (holidays in one market, missing prints)
+    if (r <= -1).any().any():
+        raise ValueError("Found returns of -100% or less; check the units (use --kind percent?)")
+    if r.abs().max().max() > 1.0:
+        import warnings
+        warnings.warn("Some single-period returns exceed 100%; check the units or the data")
+    if len(r) < min_rows:
+        raise ValueError(f"Only {len(r)} usable rows after aligning assets; need {min_rows}")
+    freq = infer_frequency(r.index)
+    r.index.name = "Date"
+    if rf is not None:
+        rf = rf.reindex(r.index).fillna(0.0)
+    r.attrs["dropped_rows"] = int(dropped_late)
+    return r, rf, freq
