@@ -6,7 +6,7 @@ When you hold a portfolio, you have to decide two things: **what mix to hold**, 
 
 ## Method
 
-- **Data:** daily returns of the 10 Fama-French industry portfolios. We train on 1990–2014, tune everything on 2015–2019, and test once on 2020–2025.
+- **Data:** daily returns of the 10 Fama-French industry portfolios. We train on 1990–2014, tune everything on 2015–2019, and test on 2020–2025.
 - **Trading and costs:** each day the portfolio has drifted away from its target. A trading rule decides what fraction *f* of that gap to close, and every dollar traded costs 0–50 bps. The target only uses data up to the day before. The same simulation is used to score every strategy and to train the networks, and a unit test checks that the two match.
 - **What we compare:** 5 allocation targets × 6 trading rules, at 5 cost levels.
   - Targets: equal weight (1/N), minimum variance, ridge forecasts fed into mean-variance (TwoStage), a free-form MLP, and an MLP that adjusts the minimum-variance weights.
@@ -17,7 +17,7 @@ When you hold a portfolio, you have to decide two things: **what mix to hold**, 
 
 ## Main finding
 
-**None of the learned strategies beat 1/N traded monthly after costs on 2020–2025.** No strategy's Sharpe advantage over 1/N has a 95% interval above zero. We got the same answer with 49 industries and with weekly data. Over the 21-year walk-forward, the best alternative (minimum variance) only tied 1/N.
+**None of the learned strategies beat 1/N traded monthly after costs on 2020–2025.** No strategy's Sharpe advantage over 1/N has a 95% interval above zero. We got the same answer with 49 industries and with weekly data. Over the 21-year walk-forward (2005–2025, run as one continuous backtest), minimum variance and 1/N ended up close (Sharpe 0.56 vs 0.55), and the difference wasn't statistically significant.
 
 | Target (traded monthly, 10 bps) | Test Sharpe |
 | --- | --- |
@@ -30,6 +30,7 @@ When you hold a portfolio, you have to decide two things: **what mix to hold**, 
 Other results:
 
 - **Trading slowly helps noisy targets.** Closing just 2% of the gap per day raised TwoStage's Sharpe from 0.22 to 0.52 and cut its trading by more than half. The walk-forward shows the same direction with a smaller gain, and the gain grows as costs go up.
+- **The networks learned a fixed mix, not a way to read the market.** A model with no inputs at all, just ten learned weights trained the same way, landed on the same portfolio as MLP-free and the same test Sharpe (0.51). We added this check after seeing the test results.
 - **The gate learned to react to the market.** It barely trades when markets are calm and trades fully in a crisis, but it still didn't beat a simple fixed fraction.
 - **The best model on 2015–2019 was the wrong bet for 2020–2025.** Minimum variance did best on 2015–2019 but held almost no tech or durables, the two industries that led 2020–2025.
 - **For a fixed 60/40 mix, how often you rebalance changes risk, not return.** Rebalancing only when the mix drifted 10% meant trading about once a year, and it did as well as rebalancing every month.
