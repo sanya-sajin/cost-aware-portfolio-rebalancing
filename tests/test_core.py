@@ -143,3 +143,16 @@ def test_summary_and_bootstrap(data):
     assert s["max_drawdown"] <= 0 and s["ann_vol"] > 0
     ci = sharpe_diff_ci(net, net, f["RF"], n_boot=50)
     assert ci["diff"] == pytest.approx(0) and ci["lo"] == pytest.approx(0)
+
+
+def test_constant_policy_ignores_inputs():
+    import torch
+    from rebalance.models import POLICIES
+    m = POLICIES["constant"](n_features=7, n_assets=10, hidden=(64, 32), dropout=0.3, zero_init=False)
+    with torch.no_grad():
+        m.logits.copy_(torch.randn(10))
+    a = m(torch.randn(5, 7))
+    b = m(torch.randn(5, 7) * 100)
+    assert torch.allclose(a, b)
+    assert torch.allclose(a.sum(-1), torch.ones(5))
+    assert torch.allclose(POLICIES["constant"](7, 10)(torch.zeros(1, 7)), torch.full((1, 10), 0.1))

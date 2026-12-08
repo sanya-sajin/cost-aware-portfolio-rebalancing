@@ -79,7 +79,22 @@ class LSTMPolicy(nn.Module):
         return _out(self.head(torch.cat([h[-1], x], dim=-1)), log_prior)
 
 
-POLICIES = {"linear": LinearPolicy, "mlp": MLPPolicy, "lstm": LSTMPolicy}
+class ConstantPolicy(nn.Module):
+    """Ten learned logits and nothing else: the same weights every day, whatever
+    the inputs. Starts at 1/N (or at the prior). Used as an ablation to check
+    whether the other policies actually use their features."""
+
+    def __init__(self, n_features: int, n_assets: int, **_):
+        super().__init__()
+        self.logits = nn.Parameter(torch.zeros(n_assets))
+
+    def forward(self, x, seq=None, log_prior=None):
+        logits = self.logits.expand(*x.shape[:-1], -1)
+        return _out(logits, log_prior)
+
+
+POLICIES = {"linear": LinearPolicy, "mlp": MLPPolicy, "lstm": LSTMPolicy,
+            "constant": ConstantPolicy}
 
 
 class RebalanceGate(nn.Module):
