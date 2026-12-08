@@ -11,7 +11,7 @@ When you hold a portfolio, you have to decide two things: **what mix to hold**, 
 - **What we compare:** 5 allocation targets × 6 trading rules, at 5 cost levels.
   - Targets: equal weight (1/N), minimum variance, ridge forecasts fed into mean-variance (TwoStage), a free-form MLP, and an MLP that adjusts the minimum-variance weights.
   - Trading rules: trade daily, trade monthly, trade only when drift passes a threshold, close a fixed fraction of the gap each day, a small network (the "gate") that picks the fraction from market conditions, and never trade.
-- **Training:** the networks maximise average return after costs minus a penalty on variance. Gradients go through the simulated trades and costs. Inputs are past returns, volatilities and correlations over 5 to 252 days. We picked the MLP settings with a 40-config random search on the 2015–2019 data and average 10 seeds.
+- **Training:** the networks maximise average return after costs minus a penalty on variance. Gradients go through the simulated trades and costs. Inputs are past returns, volatilities and correlations over 5 to 252 days. We picked the MLP settings with a 60-config random search on the 2015–2019 data and average 10 seeds.
 - **Testing:** we compare each strategy's Sharpe ratio with 1/N traded monthly and use a bootstrap to get 95% confidence intervals.
 - **Extra checks:** a 21-year walk-forward (retrain every year from 2005 to 2025), 49 industries instead of 10, weekly data, and a 60/40 stocks/T-bills portfolio.
 

@@ -2,7 +2,7 @@
 
 Every feature on date t uses returns up to and including t-1 only (we shift
 by one day before any rolling window), so the weights chosen for day t never
-see day t's return. ``tests/test_features.py`` checks this property.
+see day t's return. ``tests/test_core.py::test_features_do_not_look_ahead`` checks this property.
 
 Original 20-day mean/vol/pairwise-correlation features come from Soumya
 Mehta's notebook (ChatGPT-assisted); the multi-horizon, average-correlation
