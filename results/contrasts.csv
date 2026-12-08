@@ -1,0 +1,7 @@
+comparison,a,b,diff,lo,hi,p_le_0
+H3: gate vs tuned constant fraction,1/N|gate,1/N|fraction,4.569602506709902e-05,-0.002220942791757397,0.0028610597255248247,0.5015
+H3: gate vs tuned constant fraction,MinVar|gate,MinVar|fraction,0.015539750741248748,-0.10452272054251653,0.12319991175490928,0.4045
+H3: gate vs tuned constant fraction,TwoStage|gate,TwoStage|fraction,-0.15655880242321352,-0.4424866924458115,0.14105622521279226,0.841
+H3: gate vs tuned constant fraction,MLP-free|gate,MLP-free|fraction,-0.000962837910156833,-0.004032223912453211,0.0021722799992950565,0.714
+H3: gate vs tuned constant fraction,MLP-tilt|gate,MLP-tilt|fraction,-0.019823080934127796,-0.19376404146163542,0.1209562504961183,0.611
+tilt network vs its min-variance prior,MLP-tilt|monthly,MinVar|monthly,0.001996280089561986,-0.0034631986517306436,0.006844398837475202,0.2345
