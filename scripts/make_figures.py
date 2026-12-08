@@ -53,28 +53,37 @@ def fig_data(data, out, periods):
 
 
 def fig_training(res, out):
-    var = pd.read_csv(res / "variations.csv")
-    runs_dir = res / "runs"
-    # curves for the base config at 10 bps (group 'cost', train_cost 10)
-    import hashlib
-    hist = []
-    for p in runs_dir.glob("*.json"):
-        r = json.loads(p.read_text())
-        sp = r["spec"]["policy"]
-        if sp["train_cost_bps"] == 10 and sp["risk_penalty"] == 5 and sp["arch"] == "mlp" \
-                and r["spec"]["eval_costs"] == [0, 5, 10, 25, 50] \
-                and len(r["spec"]["features"]["lookbacks"]) > 1:
-            hist.append(np.array(r["history"]))
-    if not hist:
+    """Figure 3: training vs validation score per epoch for three networks, with
+    the selected epoch and the validation score of the portfolio each starts from
+    (results/training_histories.json, from scripts/run_constant_ablation.py)."""
+    p = res / "training_histories.json"
+    if not p.exists():
         return
-    fig, axes = plt.subplots(1, 2, figsize=(7, 2.6), sharex=True)
-    for h in hist:
-        axes[0].plot(h[:, 0], h[:, 1], color=SERIES[0], alpha=0.5, lw=1)
-        axes[1].plot(h[:, 0], h[:, 2], color=SERIES[1], alpha=0.5, lw=1)
-    axes[0].set_title("Training score (1990-2014)", loc="left")
-    axes[1].set_title("Validation score (2015-2019)", loc="left")
-    for a in axes:
-        a.set_xlabel("Epoch"); a.set_ylabel("Mean - 5 x variance, annualised")
+    h = json.loads(p.read_text())
+    panels = [("Notebook replica", "A. Notebook replica (10 bps)", "1/N"),
+              ("MLP-free @50", "B. Free-form MLP (50 bps)", "1/N"),
+              ("MLP-tilt", "C. Tilt MLP (10 bps)", "MinVar prior")]
+    fig, axes = plt.subplots(2, 3, figsize=(9.5, 4.0), sharex="col")
+    for j, (key, title, ref) in enumerate(panels):
+        a = np.array(h["history"][key])
+        best = int(a[np.argmax(a[:, 2]), 0])
+        tr = pd.Series(a[:, 1]).rolling(5, min_periods=1).mean()
+        top, bot = axes[0, j], axes[1, j]
+        top.plot(a[:, 0], a[:, 1], color=SERIES[0], lw=0.7, alpha=0.35)
+        top.plot(a[:, 0], tr, color=SERIES[0], lw=1.5)
+        bot.plot(a[:, 0], a[:, 2], color=SERIES[1], lw=1.5)
+        bot.axhline(h["prior"][key]["val_score"], color=TEXT2, lw=1, ls=":")
+        bot.annotate(ref, (1.0, h["prior"][key]["val_score"]), xycoords=("axes fraction", "data"),
+                     xytext=(-2, 2), textcoords="offset points", ha="right", va="bottom",
+                     fontsize=7, color=TEXT2)
+        for ax in (top, bot):
+            ax.axvline(best, color=TEXT2, lw=0.8, ls="--")
+        top.text(best, 0.97, f" best epoch {best}", transform=top.get_xaxis_transform(), va="top",
+                 ha="right" if best > a[-1, 0] * 0.7 else "left", fontsize=7, color=TEXT2)
+        top.set_title(title, loc="left", fontsize=9)
+        bot.set_xlabel("Epoch")
+    axes[0, 0].set_ylabel("Training score\n(1990-2014)")
+    axes[1, 0].set_ylabel("Validation score\n(2015-2019)")
     fig.tight_layout(); save(fig, out, "fig3_training")
 
 
