@@ -371,3 +371,43 @@ candidate, so it is always included.
   variance (mostly T-bills, de-risking when volatility rises) had the best
   test Sharpe, 0.99. This matches the volatility-management literature, but
   it had the *worst* selection Sharpe (0.36) and its interval includes 0.
+
+
+## 2026-12-08 - Fixes after two outside reviews
+
+Two reviews (Claude and ChatGPT) found the work sound but flagged a few
+problems. What we fixed and ran:
+
+- **The target walk-forward was not really continuous.**
+  `scripts/run_walkforward.py` backtested each year on its own and joined
+  the returns, so every year started at the new target for free, and
+  switching models between years cost nothing. It now joins each
+  strategy's yearly targets and runs one backtest over 2005-2025, so
+  holdings and costs carry across years. A new test checks that switching
+  targets at a year boundary is charged. The numbers barely moved (at most
+  0.002 Sharpe): 1/N 0.545, MinVar 0.555, blend 0.562, selected on last 5
+  years 0.524 (was 0.526). MinVar still beats 1/N in 9 of 21 years.
+- **"We ran the test period once" was not accurate.** `run_spec` computes
+  test numbers next to validation numbers for every search and variation
+  run. Selection only ever used validation, but the paper now says this
+  plainly and marks which studies we added after seeing the test results
+  (the walk-forwards, the mechanism test, the 0.5%/1% fractions, the other
+  portfolios and the ablation below).
+- **Intervals for the comparisons the hypotheses are about**
+  (`scripts/run_contrasts.py`, test 2020-2025, 10 bps): gate minus tuned
+  constant fraction is -0.02 [-0.19, +0.12] for MLP-tilt and -0.16 [-0.44,
+  +0.14] for TwoStage; MLP-tilt minus its MinVar prior is +0.002 [-0.003,
+  +0.007]. None of these differences is significant.
+- **Do the networks use their inputs?** (`scripts/run_constant_ablation.py`,
+  added after seeing the test results.) We trained a "network" with no
+  inputs, just ten learned logits starting at 1/N, with the free-form MLP's
+  exact settings at 10 and 50 bps, 10 seeds each. At both costs it ends up
+  at the same mix as MLP-free @50 (about 24% nondurables, 22% utilities,
+  15% health; total weight difference 0.02) with the same test Sharpe
+  (0.51 vs 0.51, difference -0.001 [-0.006, +0.004]). So the 50 bps
+  network learned a fixed portfolio, not a signal. MLP-free @10 only stayed
+  near 1/N because early stopping ended training after a few epochs.
+- **Figure 3** now shows training vs validation score per epoch for the
+  notebook replica, MLP-free @50 and MLP-tilt, from saved histories.
+- Small fixes: the README search size (60 configs, not 40), a wrong test
+  reference in `features.py`, and a legend on the walk-forward figure.
