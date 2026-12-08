@@ -278,6 +278,9 @@ def fig_walkforward(res, out):
     ax.bar(diff.index, diff.values, color=[SERIES[1] if v > 0 else SERIES[0] for v in diff.values], width=0.7)
     ax.axhline(0, color=TEXT2, lw=0.8)
     ax.set_ylabel("Sharpe(MinVar) - Sharpe(1/N)")
+    from matplotlib.patches import Patch
+    ax.legend(handles=[Patch(color=SERIES[1], label="MinVar beat 1/N"),
+                       Patch(color=SERIES[0], label="1/N won")], loc="lower left", fontsize=7)
     ax.set_title(f"B. MinVar beats 1/N in {(diff > 0).sum()} of {len(diff)} years", loc="left")
     fig.tight_layout(); save(fig, out, "fig10_walkforward")
 

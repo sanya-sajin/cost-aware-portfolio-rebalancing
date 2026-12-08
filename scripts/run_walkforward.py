@@ -10,6 +10,12 @@ Each candidate is retrained for every year (3 seeds, averaged), traded
 monthly at 10 bps. "Selected" picks, each year, the candidate with the best
 validation score, so it uses only information available at the time.
 
+The yearly test targets of each strategy are joined into one target series
+and run through one backtest over 2005-2025, so holdings carry across year
+boundaries and moving to a new year's target (or a newly selected model) is
+charged like any other trade. An earlier version backtested each year on its
+own, which started every year at the new target for free.
+
     python scripts/run_walkforward.py            # ~15 min on 4 cores
 
 Outputs results/walkforward_years.csv and results/walkforward_daily.csv.
@@ -83,14 +89,19 @@ def run_job(job):
             tgs.append({s: policy_targets(res.model, d, prep, s, cfg.prior) for s in ("val", "test")})
         tg = {s: sum(x[s] for x in tgs) / len(tgs) for s in ("val", "test")}
     out = {"year": year, "candidate": name}
-    for s in ("val", "test"):
-        m, res = evaluate(tg[s], d, s, bt.calendar("M"), COST)
-        out.update({f"{s}_{k}": v for k, v in m.items() if k in ("score", "sharpe", "ann_vol", "ann_return", "ann_turnover")})
-        if s == "test":
-            out["test_net"] = res.net
+    m, _ = evaluate(tg["val"], d, "val", bt.calendar("M"), COST)
+    out.update({f"val_{k}": v for k, v in m.items() if k in ("score", "sharpe", "ann_vol", "ann_return", "ann_turnover")})
+    out["test_targets"] = tg["test"]
     w = tg["test"].mean()
     out["test_mean_weights"] = w.to_dict()
     return out
+
+
+def continuous_backtest(parts: list, returns: pd.DataFrame, cost_bps: float = COST):
+    """Join yearly test targets into one series and backtest it in one go, so
+    holdings and trading costs carry over from one year to the next."""
+    tgt = pd.concat(parts).sort_index()
+    return bt.run_backtest(tgt, returns.loc[tgt.index], bt.calendar("M"), cost_bps)
 
 
 def main():
@@ -108,29 +119,32 @@ def main():
             rows.append(r)
             if (i + 1) % 10 == 0:
                 print(f"{i + 1}/{len(jobs)}", flush=True)
-    df = pd.DataFrame(rows).sort_values(["year", "candidate"])
-    # daily test returns stitched across years, plus the validation-selected strategy
-    daily = {}
-    for name in CANDIDATES:
-        parts = list(df[df.candidate == name].test_net)
-        daily[name] = pd.concat(parts).sort_index()
-    sel_parts, picks = [], {}
-    for y, g in df.groupby("year"):
-        best = g.sort_values("val_score").iloc[-1]
-        picks[y] = best.candidate
-        sel_parts.append(best.test_net)
-    daily["Selected on last 5 years"] = pd.concat(sel_parts).sort_index()
-    daily = pd.DataFrame(daily)
-    daily.index.name = "Date"
+    df = pd.DataFrame(rows).sort_values(["year", "candidate"]).reset_index(drop=True)
+    # one continuous backtest per candidate, plus the validation-selected strategy
+    picks = {int(y): g.sort_values("val_score").iloc[-1].candidate for y, g in df.groupby("year")}
     df["selected"] = df.apply(lambda r: picks[r.year] == r.candidate, axis=1)
-    df.drop(columns=["test_net"]).to_csv(RES / "walkforward_years.csv", index=False)
+    parts = {name: list(df[df.candidate == name].test_targets) for name in CANDIDATES}
+    parts["Selected on last 5 years"] = list(df[df.selected].sort_values("year").test_targets)
+    RUNS = RES / "runs"; RUNS.mkdir(exist_ok=True)
+    pd.to_pickle({"parts": parts, "picks": picks}, RUNS / "walkforward_targets.pkl")
+    results = {name: continuous_backtest(p, _DATA.returns) for name, p in parts.items()}
+    daily = pd.DataFrame({k: r.net for k, r in results.items()})
+    daily.index.name = "Date"
+    # per-year test statistics, cut from the continuous backtests
+    for i, r in df.iterrows():
+        res = results[r.candidate]
+        seg = res.net[res.net.index.year == r.year]
+        m = summarize(seg, _DATA.rf, res.turnover.loc[seg.index], None, 5.0)
+        for k in ("score", "sharpe", "ann_vol", "ann_return", "ann_turnover"):
+            df.loc[i, f"test_{k}"] = m[k]
+    df.drop(columns=["test_targets"]).to_csv(RES / "walkforward_years.csv", index=False)
     daily.to_csv(RES / "walkforward_daily.csv")
     rf = _DATA.factors["RF"]
     summ = []
     for c in daily:
-        m = summarize(daily[c], rf)
+        m = summarize(daily[c], rf, results[c].turnover)
         ci = sharpe_diff_ci(daily[c], daily["1/N"], rf, n_boot=2000)
-        summ.append({"strategy": c, **{k: m[k] for k in ("sharpe", "ann_return", "ann_vol", "max_drawdown")},
+        summ.append({"strategy": c, **{k: m[k] for k in ("sharpe", "ann_return", "ann_vol", "max_drawdown", "ann_turnover")},
                      "dsharpe_vs_1N": ci["diff"], "lo": ci["lo"], "hi": ci["hi"]})
     summ = pd.DataFrame(summ)
     summ.to_csv(RES / "walkforward_summary.csv", index=False)
