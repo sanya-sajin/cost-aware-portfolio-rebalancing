@@ -38,7 +38,7 @@ Other results:
 
 More results, all the figures and our step-by-step notes are in [`figures/`](figures/), [`results/`](results/) and the [research log](docs/RESEARCH_LOG.md).
 
-<p align="center"><img src="figures/fig5_test_wealth.png" width="80%"></p>
+<p align="center"><img src="figures/replay_mlp_gate.gif" width="85%"><br><em>The MLP-free model with the learned gate, replayed over 2020–2025. Left: what it holds in each industry. Right: value of $1 after costs against 1/N traded monthly.</em></p>
 
 ## How to run it
 
