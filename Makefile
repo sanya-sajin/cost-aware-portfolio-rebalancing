@@ -33,6 +33,8 @@ reproduce:          ## every experiment, table and figure in the paper (~1-2 h o
 	$(PY) scripts/run_mechanism.py
 	$(PY) scripts/run_robustness.py
 	$(PY) scripts/run_generalization.py
+	$(PY) scripts/run_constant_ablation.py
+	$(PY) scripts/run_contrasts.py
 	$(PY) scripts/make_figures.py
 	$(PY) scripts/make_tables.py
 
