@@ -4,6 +4,8 @@
 
 When you hold a portfolio, you have to decide two things: **what mix to hold**, and **how often to trade back to that mix** as prices move. Most machine-learning work on portfolios only looks at the first question and ignores trading costs. We look at both. We train neural networks on returns after costs and compare them with simple baselines on 2020–2025 data that we never used for training or tuning.
 
+**Paper:** [Learning When and How Much to Rebalance Across Ten Industry Portfolios](paper/DS340_paper_final.pdf) (PDF, 12 pages), by Sanya Sajin and Soumya Mehta.
+
 ## Method
 
 - **Data:** daily returns of the 10 Fama-French industry portfolios. We train on 1990–2014, tune everything on 2015–2019, and test on 2020–2025.
@@ -76,12 +78,13 @@ results/         experiment outputs (CSV/JSON)
 figures/         figures and tables used in the paper
 examples/        example price and holdings files
 docs/            research log
+paper/           final paper (PDF)
 ```
 
-## Authors and AI use
+## Contributions and AI use
 
-Soumya Mehta wrote the original notebook (`notebooks/00_original_soumya.ipynb`): data loading, the monthly benchmark, the first allocation MLP and the first rebalancing network. Sanya Sajin designed and built everything else in this repository: the experiment grid, baselines, variations, walk-forward, statistical tests and the command-line tool.
+**Contributions.** Soumya Mehta built the original notebook prototype (`notebooks/00_original_soumya.ipynb`): data loading, the monthly benchmark, first allocation MLP, and first rebalancing network. Sanya Sajin implemented and ran the experiments in the repository and did the analysis. We made the design decisions together, including the data splits, baselines, variations and how to judge the results, and wrote the paper together.
 
-**AI use.** The original notebook was written with ChatGPT as an assistant. The code in this repository was written with Claude (Anthropic) as a coding assistant, under our direction, and each source file says so at the top. The research design, the choice of experiments and how we interpret the results are our own.
+**Use of AI tools.** The original prototype notebook was written with help from ChatGPT. The code in this repository was written with the help of Claude as a coding assistant, and each source file says so in its header; we reviewed its output and checked it with unit tests. Every decision was ours, and our research log ([docs/RESEARCH_LOG.md](docs/RESEARCH_LOG.md)) dates each one, including freezing every setting on validation before the test run.
 
 *Research code for a class project. Nothing here is investment advice.*
